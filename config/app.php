@@ -17,6 +17,10 @@ return [
 
     'name' => env('APP_NAME', 'rustybar'),
 
+    // The release of the image. The publish workflow sets APP_VERSION from
+    // the git tag. Without it, `rustybar:status` shows the Composer version.
+    'version' => env('APP_VERSION'),
+
     /*
     |--------------------------------------------------------------------------
     | Application Environment

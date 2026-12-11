@@ -139,6 +139,10 @@ FROM ${CADDY_IMAGE} AS caddy
 ############################################
 FROM base AS app
 
+# The release version. The publish workflow sets it from the git tag.
+ARG APP_VERSION=dev
+ENV APP_VERSION=${APP_VERSION}
+
 USER root
 
 # The database clients: sqlite3 for SQLite, and psql (postgresql-client) for
