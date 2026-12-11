@@ -71,7 +71,9 @@ class ChannelsAndRulesTest extends TestCase
         $this->actingAs($user)->post('/channels', ['type' => 'email', 'name' => 'E', 'address' => 'not-an-email'])->assertSessionHasErrors('address');
         $this->actingAs($user)->post('/channels', ['type' => 'pager', 'name' => 'P'])->assertSessionHasErrors('type');
 
-        // A private network is allowed: self-hosted teams send to internal services.
+        // A private network needs the opt-in RUSTYBAR_ALLOW_PRIVATE_WEBHOOKS=true.
+        $this->actingAs($user)->post('/channels', ['type' => 'webhook', 'name' => 'W', 'url' => 'http://10.0.0.5/hook'])->assertSessionHasErrors('url');
+        config(['rustybar.webhooks.allow_private' => true]);
         $this->actingAs($user)->post('/channels', ['type' => 'webhook', 'name' => 'W', 'url' => 'http://10.0.0.5/hook'])->assertSessionHasNoErrors();
     }
 

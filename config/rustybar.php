@@ -37,4 +37,20 @@ return [
         'rate_limit' => (int) env('RUSTYBAR_API_RATE_LIMIT', 300),
     ],
 
+    /*
+    |--------------------------------------------------------------------------
+    | Webhook channels
+    |--------------------------------------------------------------------------
+    |
+    | A Slack, Discord or webhook channel must point to a public address. Set
+    | RUSTYBAR_ALLOW_PRIVATE_WEBHOOKS=true to also send to the private
+    | networks (10/8, 172.16/12, 192.168/16, 100.64/10 and fc00::/7).
+    | Loopback, link-local and the metadata addresses stay blocked.
+    |
+    */
+
+    'webhooks' => [
+        'allow_private' => (bool) env('RUSTYBAR_ALLOW_PRIVATE_WEBHOOKS', false),
+    ],
+
 ];
