@@ -43,7 +43,7 @@ return new class extends Migration
             $table->index(['project_id', 'status', 'last_seen']);
         });
 
-        // The payload is the full event as zstd-compressed JSON. The other
+        // The payload is the full event as gzip-compressed JSON. The other
         // columns are copies of the fields that the dashboard searches.
         Schema::create('events', function (Blueprint $table) {
             $table->id();
