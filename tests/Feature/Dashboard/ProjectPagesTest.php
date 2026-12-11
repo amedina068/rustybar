@@ -56,7 +56,8 @@ class ProjectPagesTest extends TestCase
         $response = $this->actingAs($user)->post('/projects', ['name' => 'Billing API', 'platform' => 'laravel']);
 
         $project = Project::query()->where('name', 'Billing API')->sole();
-        $response->assertRedirect("/projects/{$project->id}/keys");
+        // The first-run page shows the DSN and the SDK snippets.
+        $response->assertRedirect("/projects/{$project->id}/first-event");
         $this->assertSame($organization->id, $project->organization_id);
         $this->assertSame('laravel', $project->platform);
         $this->assertSame(2, $project->keys()->count());

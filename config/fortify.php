@@ -161,7 +161,8 @@ return [
     */
 
     'features' => [
-        Features::registration(),
+        // No public sign-up. The setup page creates the owner, and new users
+        // join by invitation only.
         Features::resetPasswords(),
         Features::emailVerification(),
         Features::twoFactorAuthentication([

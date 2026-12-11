@@ -1,0 +1,275 @@
+{
+    "about": "The SDK setup snippets. The first-run page of a project and the README show the same text. After a change, run: php scripts/sync-readme-snippets.php",
+    "placeholders": {
+        "DSN": {
+            "description": "dsn of Project::connectionDetails().",
+            "readme": "https://<key>@rustybar.example.com/<project id>"
+        },
+        "ROLLBAR_TOKEN": {
+            "description": "rollbar.access_token of Project::connectionDetails(), with the post_server_item scope.",
+            "readme": "<post_server_item token>"
+        },
+        "ROLLBAR_CLIENT_TOKEN": {
+            "description": "A Rollbar access token with the post_client_item scope. The server token is the fallback.",
+            "readme": "<post_client_item token>"
+        },
+        "ROLLBAR_ENDPOINT": {
+            "description": "rollbar.endpoint of Project::connectionDetails(). rollbar-php, rollbar-laravel and pyrollbar add item/ to it.",
+            "readme": "https://rustybar.example.com/api/1/"
+        },
+        "ROLLBAR_ITEM_URL": {
+            "description": "rollbar.item_url of Project::connectionDetails(). rollbar.js uses the full URL.",
+            "readme": "https://rustybar.example.com/api/1/item/"
+        },
+        "ENVELOPE_URL": {
+            "description": "The Sentry envelope URL of the project.",
+            "readme": "https://rustybar.example.com/api/<project id>/envelope/"
+        },
+        "SENTRY_KEY": {
+            "description": "The public key of the Sentry DSN.",
+            "readme": "<key>"
+        }
+    },
+    "groups": [
+        {
+            "id": "sentry",
+            "label": "Sentry SDK",
+            "summary": "Use the official Sentry SDK. Set the DSN to the rustybar DSN. Change nothing else.",
+            "snippets": [
+                {
+                    "id": "laravel",
+                    "label": "Laravel",
+                    "package": "sentry/sentry-laravel",
+                    "steps": [
+                        {
+                            "title": "Install the SDK.",
+                            "language": "bash",
+                            "code": "composer require sentry/sentry-laravel"
+                        },
+                        {
+                            "title": "Add the DSN to .env.",
+                            "language": "dotenv",
+                            "code": "SENTRY_LARAVEL_DSN={{DSN}}"
+                        },
+                        {
+                            "title": "Report the exceptions in bootstrap/app.php (Laravel 11 and later).",
+                            "language": "php",
+                            "code": "use Sentry\\Laravel\\Integration;\n\n->withExceptions(function (Exceptions $exceptions): void {\n    Integration::handles($exceptions);\n})"
+                        },
+                        {
+                            "title": "Send a test event.",
+                            "language": "bash",
+                            "code": "php artisan sentry:test"
+                        }
+                    ]
+                },
+                {
+                    "id": "php",
+                    "label": "PHP",
+                    "package": "sentry/sentry",
+                    "steps": [
+                        {
+                            "title": "Install the SDK.",
+                            "language": "bash",
+                            "code": "composer require sentry/sentry"
+                        },
+                        {
+                            "title": "Start the SDK as early as possible in your app.",
+                            "language": "php",
+                            "code": "\\Sentry\\init(['dsn' => '{{DSN}}']);\n\ntry {\n    thisFunctionThrows();\n} catch (\\Throwable $exception) {\n    \\Sentry\\captureException($exception);\n}"
+                        }
+                    ]
+                },
+                {
+                    "id": "javascript",
+                    "label": "JavaScript",
+                    "package": "@sentry/browser",
+                    "steps": [
+                        {
+                            "title": "Install the SDK.",
+                            "language": "bash",
+                            "code": "npm install @sentry/browser"
+                        },
+                        {
+                            "title": "Start the SDK before the other code of your page.",
+                            "language": "javascript",
+                            "code": "import * as Sentry from '@sentry/browser';\n\nSentry.init({\n    dsn: '{{DSN}}',\n});"
+                        }
+                    ]
+                },
+                {
+                    "id": "vue",
+                    "label": "Vue",
+                    "package": "@sentry/vue",
+                    "steps": [
+                        {
+                            "title": "Install the SDK.",
+                            "language": "bash",
+                            "code": "npm install @sentry/vue"
+                        },
+                        {
+                            "title": "Start the SDK before you mount the app.",
+                            "language": "javascript",
+                            "code": "import * as Sentry from '@sentry/vue';\nimport { createApp } from 'vue';\nimport App from './App.vue';\n\nconst app = createApp(App);\n\nSentry.init({\n    app,\n    dsn: '{{DSN}}',\n});\n\napp.mount('#app');"
+                        }
+                    ]
+                },
+                {
+                    "id": "react",
+                    "label": "React",
+                    "package": "@sentry/react",
+                    "steps": [
+                        {
+                            "title": "Install the SDK.",
+                            "language": "bash",
+                            "code": "npm install @sentry/react"
+                        },
+                        {
+                            "title": "Start the SDK before you render the app.",
+                            "language": "javascript",
+                            "code": "import * as Sentry from '@sentry/react';\n\nSentry.init({\n    dsn: '{{DSN}}',\n});"
+                        }
+                    ]
+                },
+                {
+                    "id": "node",
+                    "label": "Node.js",
+                    "package": "@sentry/node",
+                    "steps": [
+                        {
+                            "title": "Install the SDK.",
+                            "language": "bash",
+                            "code": "npm install @sentry/node"
+                        },
+                        {
+                            "title": "Put this code in instrument.js. Load instrument.js before all other modules.",
+                            "language": "javascript",
+                            "code": "// instrument.js\nconst Sentry = require('@sentry/node');\n\nSentry.init({\n    dsn: '{{DSN}}',\n});"
+                        }
+                    ]
+                },
+                {
+                    "id": "python",
+                    "label": "Python",
+                    "package": "sentry-sdk",
+                    "steps": [
+                        {
+                            "title": "Install the SDK.",
+                            "language": "bash",
+                            "code": "pip install sentry-sdk"
+                        },
+                        {
+                            "title": "Start the SDK when your app starts. The SDK finds Django and Flask itself.",
+                            "language": "python",
+                            "code": "import sentry_sdk\n\nsentry_sdk.init(\n    dsn=\"{{DSN}}\",\n)"
+                        }
+                    ]
+                }
+            ]
+        },
+        {
+            "id": "rollbar",
+            "label": "Rollbar SDK",
+            "summary": "Use the official Rollbar SDK. Set the access token and the endpoint to the rustybar values. Change nothing else.",
+            "snippets": [
+                {
+                    "id": "rollbar-laravel",
+                    "label": "Laravel",
+                    "package": "rollbar/rollbar-laravel",
+                    "steps": [
+                        {
+                            "title": "Install the SDK.",
+                            "language": "bash",
+                            "code": "composer require rollbar/rollbar-laravel"
+                        },
+                        {
+                            "title": "Add the token to .env.",
+                            "language": "dotenv",
+                            "code": "ROLLBAR_TOKEN={{ROLLBAR_TOKEN}}"
+                        },
+                        {
+                            "title": "Add the endpoint to the rollbar channel in config/logging.php.",
+                            "language": "php",
+                            "code": "'rollbar' => [\n    'driver' => 'monolog',\n    'handler' => \\Rollbar\\Laravel\\MonologHandler::class,\n    'access_token' => env('ROLLBAR_TOKEN'),\n    'endpoint' => '{{ROLLBAR_ENDPOINT}}',\n    'level' => 'debug',\n],"
+                        }
+                    ]
+                },
+                {
+                    "id": "rollbar-php",
+                    "label": "PHP",
+                    "package": "rollbar/rollbar",
+                    "steps": [
+                        {
+                            "title": "Install the SDK.",
+                            "language": "bash",
+                            "code": "composer require rollbar/rollbar"
+                        },
+                        {
+                            "title": "Start the SDK as early as possible in your app.",
+                            "language": "php",
+                            "code": "\\Rollbar\\Rollbar::init([\n    'access_token' => '{{ROLLBAR_TOKEN}}',\n    'endpoint' => '{{ROLLBAR_ENDPOINT}}',\n    'environment' => 'production',\n]);"
+                        }
+                    ]
+                },
+                {
+                    "id": "rollbar-js",
+                    "label": "JavaScript",
+                    "package": "rollbar",
+                    "note": "A browser shows the token to each visitor. Use a token with the post_client_item scope.",
+                    "steps": [
+                        {
+                            "title": "Install the SDK.",
+                            "language": "bash",
+                            "code": "npm install rollbar"
+                        },
+                        {
+                            "title": "Start the SDK before the other code of your page.",
+                            "language": "javascript",
+                            "code": "import Rollbar from 'rollbar';\n\nconst rollbar = new Rollbar({\n    accessToken: '{{ROLLBAR_CLIENT_TOKEN}}',\n    endpoint: '{{ROLLBAR_ITEM_URL}}',\n    captureUncaught: true,\n    captureUnhandledRejections: true,\n});"
+                        }
+                    ]
+                },
+                {
+                    "id": "rollbar-node",
+                    "label": "Node.js",
+                    "package": "rollbar",
+                    "steps": [
+                        {
+                            "title": "Install the SDK.",
+                            "language": "bash",
+                            "code": "npm install rollbar"
+                        },
+                        {
+                            "title": "Start the SDK when your app starts.",
+                            "language": "javascript",
+                            "code": "const Rollbar = require('rollbar');\n\nconst rollbar = new Rollbar({\n    accessToken: '{{ROLLBAR_TOKEN}}',\n    endpoint: '{{ROLLBAR_ITEM_URL}}',\n    captureUncaught: true,\n    captureUnhandledRejections: true,\n});"
+                        }
+                    ]
+                },
+                {
+                    "id": "rollbar-python",
+                    "label": "Python",
+                    "package": "rollbar",
+                    "steps": [
+                        {
+                            "title": "Install the SDK.",
+                            "language": "bash",
+                            "code": "pip install rollbar"
+                        },
+                        {
+                            "title": "Start the SDK when your app starts.",
+                            "language": "python",
+                            "code": "import rollbar\n\nrollbar.init(\n    '{{ROLLBAR_TOKEN}}',\n    environment='production',\n    endpoint='{{ROLLBAR_ENDPOINT}}',\n)"
+                        }
+                    ]
+                }
+            ]
+        }
+    ],
+    "test_event": {
+        "title": "Send a test event",
+        "description": "This command sends a minimal Sentry envelope with one error event to the DSN of the project. It needs only curl.",
+        "language": "bash",
+        "code": "id=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \\n')\nprintf '{\"event_id\":\"%s\"}\\n{\"type\":\"event\"}\\n{\"event_id\":\"%s\",\"level\":\"error\",\"platform\":\"other\",\"message\":\"rustybar test event\"}\\n' \"$id\" \"$id\" \\\n  | curl -sS '{{ENVELOPE_URL}}' \\\n      -H 'Content-Type: application/x-sentry-envelope' \\\n      -H 'X-Sentry-Auth: Sentry sentry_version=7, sentry_key={{SENTRY_KEY}}, sentry_client=curl/1.0' \\\n      --data-binary @-"
+    }
+}

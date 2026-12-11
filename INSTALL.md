@@ -1,0 +1,206 @@
+# Install rustybar: instructions for an AI agent
+
+You are an AI agent with a shell on a Linux server. Do the steps in this order. Each step gives the command, the expected result and the action for a failure.
+
+## Rules
+
+- Run each `rustybar:` command with `--json --no-interaction`.
+- With `--json`, stdout holds exactly one JSON object. Messages go to stderr. Parse stdout only.
+- The JSON object has this shape: `{"ok":true,"command":"rustybar:status","schema":1,"data":{},"errors":[]}`.
+- Each item in `errors` has `code`, `message` and `fix`. If `ok` is `false`, read `fix` first.
+- Exit codes: `0` success or no change, `1` a check or an action failed, `2` bad input, `3` conflict.
+- Never delete the `rustybar` volume. It holds the database, the event spool and `APP_KEY`.
+- Never edit files in the container. Use environment variables and `rustybar:` commands.
+- Never print the API token in a public place. Give the token only to the human.
+- The DSN and the Rollbar token of a project are less sensitive than the API token, because a browser app shows them to each visitor. Do not put them in a public repository.
+- If a command fails two times with the same error, stop. Tell the human the `message` and the `fix`.
+
+## 1. Ask the human
+
+Ask for these values in one message. Do not guess them.
+
+| Value | Example | Note |
+|---|---|---|
+| Domain | `errors.example.com` | Empty means `localhost`. |
+| Owner name | `Ada Lovelace` | |
+| Owner email | `ada@example.com` | |
+| First project | `Backend` | The app that sends the first errors. Default: `My first project`. |
+
+If the domain is not `localhost`, tell the human to add a DNS A record for the domain to the IP address of the server.
+
+## 2. Check the server
+
+```bash
+uname -m
+docker info --format '{{.ServerVersion}}'
+```
+
+- `uname -m` must print `x86_64` or `aarch64`. If not, stop. The image supports only amd64 and arm64.
+- If `docker` is not found, ask the human for approval. Then install Docker with `curl -fsSL https://get.docker.com | sh`.
+- If `docker info` prints `permission denied`, run the next commands with `sudo`.
+- If `docker info` cannot connect to the daemon, run `sudo systemctl start docker`.
+
+## 3. Start the container
+
+For a domain:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/amedina068/rustybar/main/install.sh \
+  | APP_DOMAIN=errors.example.com bash -s -- --non-interactive
+```
+
+For localhost:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/amedina068/rustybar/main/install.sh \
+  | bash -s -- --non-interactive
+```
+
+- Exit code `0`: the app answers on `/up`. Go to step 4.
+- Exit code `1`: stderr has an `Error:` line and a `Fix:` line. Do the fix, then run the command again.
+- The installer writes a log to `/tmp/rustybar-install.log`. Read it if the `Fix:` line is not enough.
+- To see each command before it runs, add `--dry-run`.
+
+You can run the installer again. It replaces the container and keeps the volume.
+
+### Postgres mode (only if the human asks for it)
+
+The default database is SQLite. Use Postgres 17 only if the human asks for it. rustybar does not support MySQL. Do these steps instead of the installer:
+
+```bash
+git clone https://github.com/amedina068/rustybar.git
+cd rustybar
+cp .env.example .env
+```
+
+- In `.env`, remove the `#` from the lines of the "Postgres" block. The block sets `COMPOSE_PROFILES=postgres`.
+- In the same block, set `DB_PASSWORD` to a new value from `openssl rand -hex 24`.
+- The Compose stack listens on `127.0.0.1:8080` with no HTTPS. For a domain, tell the human to put a reverse proxy with TLS in front of it.
+- Start the stack with `docker compose up -d --build`.
+- Run `docker compose ps` every 10 seconds. Continue when the `web` service shows `healthy`.
+- If `web` is not `healthy` after 5 minutes, run `docker compose logs --tail 50 web`. Report the last error line.
+- In the next steps, replace `docker exec rustybar` with `docker compose exec -T web`. Run it in the `rustybar` folder.
+- Never run `docker compose down -v`. It deletes the database volume.
+
+## 4. Create the owner and an API token
+
+```bash
+docker exec rustybar php artisan rustybar:install \
+  --name="Ada Lovelace" --email=ada@example.com --project=Backend \
+  --with-token=agent --json --no-interaction
+```
+
+Read these fields from `data`:
+
+| Field | Use |
+|---|---|
+| `status` | `created` for a new owner. `exists` if the instance has an owner. Both exit with `0`. |
+| `login_url` | A one-time login link for the human. It works for 15 minutes. |
+| `app_url` | The URL of the dashboard. |
+| `project.dsn` | The Sentry DSN of the first project. |
+| `project.rollbar.endpoint` | The Rollbar endpoint for rollbar-php, rollbar-laravel and pyrollbar: `<app_url>/api/1/`. |
+| `project.rollbar.item_url` | The Rollbar endpoint for rollbar.js: `<app_url>/api/1/item/`. |
+| `project.rollbar.access_token` | The Rollbar access token of the first project, with the `post_server_item` scope. |
+| `token.value` | The API token for the MCP server and the REST API. |
+| `connect.env` | The `export RUSTYBAR_TOKEN=...` line. It is the only line that holds the token. |
+| `connect.claude` | The `claude mcp add` command. It reads the token from `RUSTYBAR_TOKEN`. |
+| `connect.codex` | The `codex mcp add` command. It reads the token from `RUSTYBAR_TOKEN`. |
+
+- If `status` is `exists`, the command makes no new owner. It returns a new `login_url`. With `--with-token`, it makes a new token for the existing owner.
+- If the exit code is `3` with the error code `users_without_owner`, the instance has users but no owner. Tell the human the `fix`.
+- The command needs no password. After the first login, the owner sets a password in the settings.
+
+## 5. Check the instance
+
+```bash
+docker exec rustybar php artisan rustybar:doctor --json --no-interaction
+```
+
+`data.checks` is a list. Each check has `id`, `status`, `message` and `fix`. `status` is `ok`, `warn` or `fail`.
+
+1. If a check has `fail`, run `rustybar:doctor --fix --json --no-interaction` one time. This applies only safe fixes.
+2. Run `rustybar:doctor --json --no-interaction` again.
+3. If a check still has `fail`, tell the human its `message` and its `fix`.
+4. Tell the human about each `warn`. A `warn` does not stop the install.
+
+On a new instance, the `mail` check is `warn`, because the alert emails go to the log. This is correct. The human can set the `MAIL_*` variables later. In the first minute after the start, `queue_heartbeat` and `scheduler_heartbeat` can also be `warn`. Run the doctor again after one minute.
+
+For a short summary of the instance, run `rustybar:status --json --no-interaction`.
+
+## 6. Send a test event
+
+Send one test event to the first project. Use the DSN from step 4. The key is the part before `@`. The project id is the last part of the path.
+
+```bash
+id=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+printf '{"event_id":"%s"}\n{"type":"event"}\n{"event_id":"%s","level":"error","platform":"other","message":"rustybar test event"}\n' "$id" "$id" \
+  | curl -sS 'https://errors.example.com/api/<project id>/envelope/' \
+      -H 'Content-Type: application/x-sentry-envelope' \
+      -H 'X-Sentry-Auth: Sentry sentry_version=7, sentry_key=<key>, sentry_client=curl/1.0' \
+      --data-binary @-
+```
+
+- The answer is `200` with a JSON object that has an `id`.
+- If the answer is `403`, the key is not correct. Copy the DSN again from step 4.
+- If the answer is `429`, wait for the seconds in the `Retry-After` header. Then send again.
+- After 5 seconds, the event shows on the first-run page of the project: `<app_url>/projects/<project id>/first-event`.
+
+## 7. Connect the MCP server
+
+Run these commands on the computer where the agent runs, not in the container. First run the `connect.env` line. Then run the `connect.claude` line. For Codex, run `connect.codex` instead of `connect.claude`.
+
+```bash
+export RUSTYBAR_TOKEN='<token>'
+claude mcp add --transport http rustybar https://errors.example.com/mcp \
+  --header "Authorization: Bearer ${RUSTYBAR_TOKEN}"
+```
+
+Codex reads `RUSTYBAR_TOKEN` each time that it starts. Keep the variable in the environment of Codex.
+
+To show the command again, or to make a new token:
+
+```bash
+docker exec rustybar php artisan rustybar:mcp:connect --client=claude --json
+docker exec rustybar php artisan rustybar:mcp:connect --client=claude --token=new --json
+```
+
+`--client` also accepts `codex`, `cursor` and `json`.
+
+To test the connection, call the `list-issues` tool. After step 6, the list has the test event.
+
+### The instance-admin MCP server
+
+A second MCP server operates the instance: status, doctor, users, tokens, projects, the queue and the health of the ingest. It runs over SSH and `docker exec`, with no token and no open port:
+
+```bash
+claude mcp add rustybar-admin -- ssh <host> docker exec -i rustybar php artisan mcp:start rustybar-admin
+```
+
+A destructive tool returns a preview first. It changes data only after a second call with `confirm: true`. Creating the owner, promoting a user, rotating keys and deleting data stay CLI-only.
+
+## 8. Report to the human
+
+Give the human these items:
+
+- The app URL: `https://<domain>`, or `http://localhost:8080`.
+- The `login_url` from step 4. It works one time, for 15 minutes.
+- The DSN, the Rollbar endpoints and the Rollbar token of the first project.
+- The next step: "Log in. The first-run page shows the SDK snippets for your app. To add people, open Members and copy an invitation link."
+- The `connect.env` and `connect.claude` lines, if the human runs the agent on another computer.
+- The results of step 5 that are not `ok`.
+- This warning: "Back up the `rustybar` volume. It holds the database and `APP_KEY`."
+
+## Common failures
+
+| Symptom | Action |
+|---|---|
+| `Port 80 is in use` or `Port 443 is in use` | Find the process with `sudo ss -ltnp`. Ask the human before you stop it. |
+| `The container stopped.` | Run `docker logs --tail 50 rustybar`. Report the last error line. |
+| The browser cannot open the domain | Run `getent hosts <domain>`. It must return the IP address of the server. If not, the DNS record is missing. |
+| No HTTPS certificate | Make sure that ports 80 and 443 are open in the firewall. Caddy needs both. |
+| The SDK gets `403` | The DSN or the token is not correct, or the key is not active. Copy the values from the first-run page again. |
+| The ingest does not answer | Run `docker exec rustybar curl -fsS http://127.0.0.1:8080/ingest/healthz`. Then run `rustybar:doctor --json`. |
+| The setup URL is lost | Run `docker exec rustybar php artisan rustybar:setup-url --json`. |
+| A user cannot log in | Run `docker exec rustybar php artisan rustybar:user:password <email> --json`. Give the one-time link in `data` to the user. |
+| A user lost the two-factor device | Add `--reset-two-factor` to the command above. |
+| `users_without_owner`, exit code `3` | Run `rustybar:user:list --json`. Ask the human which user becomes the owner. |

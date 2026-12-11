@@ -5,6 +5,7 @@ use App\Http\Controllers\LoginLinkController;
 use App\Http\Controllers\Organization\MemberController;
 use App\Http\Controllers\Organization\NotificationChannelController;
 use App\Http\Controllers\Projects\AlertRuleController;
+use App\Http\Controllers\Projects\FirstEventController;
 use App\Http\Controllers\Projects\IssueController;
 use App\Http\Controllers\Projects\IssueStateController;
 use App\Http\Controllers\Projects\ProjectController;
@@ -12,6 +13,7 @@ use App\Http\Controllers\Projects\ProjectKeyController;
 use App\Http\Controllers\Projects\ProjectSettingsController;
 use App\Http\Controllers\Projects\ReleaseController;
 use App\Http\Controllers\SetupController;
+use App\Support\InstanceSetup;
 use Illuminate\Support\Facades\Route;
 
 // The record ids in the dashboard URLs are numbers. Postgres refuses a text
@@ -31,6 +33,12 @@ Route::get('/', function () {
 Route::middleware(['guest', 'throttle:10,1'])->group(function () {
     Route::get('setup', [SetupController::class, 'show'])->name('setup.show');
     Route::post('setup', [SetupController::class, 'store'])->name('setup.store');
+
+    // No public sign-up. A new instance sends /register to the setup page.
+    // After that, the route answers 404, and new users join by invitation.
+    Route::match(['get', 'post'], 'register', fn () => InstanceSetup::isNeeded()
+        ? redirect('/setup')
+        : abort(404));
 });
 
 // The one-time login link that `rustybar:install` returns.
@@ -71,6 +79,10 @@ Route::middleware(['auth', 'verified'])->group(function () {
     // One project. A project of another organization answers 404.
     Route::prefix('projects/{project}')->whereNumber('project')->scopeBindings()->group(function () {
         Route::get('/', [ProjectController::class, 'show'])->name('projects.show');
+
+        // The first-run page: the DSN, the SDK snippets and a test command.
+        // It polls until the first event arrives.
+        Route::get('first-event', FirstEventController::class)->name('projects.first-event');
 
         Route::get('issues', [IssueController::class, 'index'])->name('projects.issues.index');
         Route::post('issues/bulk', [IssueStateController::class, 'bulk'])->name('projects.issues.bulk');

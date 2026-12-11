@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { Form, Head } from '@inertiajs/vue3';
+import { Form, Head, setLayoutProps } from '@inertiajs/vue3';
+import { watchEffect } from 'vue';
 
+import CopyButton from '@/components/common/CopyButton.vue';
 import InputError from '@/components/InputError.vue';
 import PasswordInput from '@/components/PasswordInput.vue';
 import { Button } from '@/components/ui/button';
@@ -13,21 +15,29 @@ interface SetupUrlCommand {
     command: string;
 }
 
-defineOptions({
-    layout: {
-        title: 'Set up rustybar',
-        description:
-            'Create the owner account, the organization and the first project of this instance.',
-    },
-});
-
-defineProps<{
+const props = defineProps<{
     token: string;
     tokenIsValid: boolean;
     tokenWasWrong: boolean;
     setupUrlCommands: SetupUrlCommand[];
     defaults: { organization: string; project: string };
 }>();
+
+watchEffect(() => {
+    setLayoutProps(
+        props.tokenIsValid
+            ? {
+                  title: 'Set up rustybar',
+                  description:
+                      'Create the owner account, the organization and the first project of this instance.',
+              }
+            : {
+                  title: 'Find the setup URL',
+                  description:
+                      'This instance has no account yet. The setup URL holds a token that proves that you operate this server.',
+              },
+    );
+});
 </script>
 
 <template>
@@ -36,32 +46,38 @@ defineProps<{
     <div v-if="!tokenIsValid" class="flex flex-col gap-6">
         <p
             v-if="tokenWasWrong"
-            class="text-sm font-medium text-red-600 dark:text-red-500"
+            class="rounded-lg border border-red-600/30 bg-red-500/10 px-3 py-2 text-sm font-medium text-red-700 dark:text-red-400"
             role="alert"
         >
-            The token in this URL is not correct.
+            The token in this URL is not correct. Copy the full setup URL again.
         </p>
 
-        <div
-            class="rounded-md border bg-muted/40 p-4 text-sm text-muted-foreground"
-        >
-            <p>
-                To create the owner account, open the setup URL. The URL holds a
-                token that proves that you operate this server. On the server,
-                run the command for your install. The output shows the setup
-                URL.
+        <div class="flex flex-col gap-3">
+            <p class="text-sm text-muted-foreground">
+                On the server, run the command for your install. The last line
+                of the output is the setup URL.
             </p>
-            <dl class="mt-3 space-y-3">
-                <div v-for="item in setupUrlCommands" :key="item.command">
-                    <dt class="text-xs">{{ item.label }}</dt>
-                    <dd>
-                        <code class="font-mono text-foreground">{{
-                            item.command
-                        }}</code>
-                    </dd>
+            <dl class="flex flex-col gap-2">
+                <div
+                    v-for="item in setupUrlCommands"
+                    :key="item.command"
+                    class="flex items-center gap-2 rounded-lg border bg-muted/50 py-1 pr-1 pl-3 dark:bg-muted/30"
+                >
+                    <div class="min-w-0 flex-1">
+                        <dt class="text-xs text-muted-foreground">
+                            {{ item.label }}
+                        </dt>
+                        <dd class="truncate font-mono text-[13px]">
+                            {{ item.command }}
+                        </dd>
+                    </div>
+                    <CopyButton
+                        :value="item.command"
+                        :label="`Copy the ${item.label} command`"
+                    />
                 </div>
             </dl>
-            <p class="mt-3 text-xs">
+            <p class="text-xs text-muted-foreground">
                 If your container has another name, use that name. In a
                 container, put
                 <code class="font-mono">docker exec &lt;container&gt;</code>
@@ -80,6 +96,7 @@ defineProps<{
                     v-focus
                     autocomplete="off"
                     spellcheck="false"
+                    placeholder="http://localhost:8080/setup?token=..."
                     class="font-mono"
                 />
             </div>
@@ -100,7 +117,12 @@ defineProps<{
         <input type="hidden" name="token" :value="token" />
         <InputError :message="errors.token" />
 
-        <div class="grid gap-6">
+        <fieldset class="grid gap-4">
+            <legend
+                class="mb-3 text-xs font-medium tracking-wide text-muted-foreground uppercase"
+            >
+                Owner account
+            </legend>
             <div class="grid gap-2">
                 <Label for="name">Name</Label>
                 <Input
@@ -150,7 +172,14 @@ defineProps<{
                     placeholder="Confirm password"
                 />
             </div>
+        </fieldset>
 
+        <fieldset class="grid gap-4">
+            <legend
+                class="mb-3 text-xs font-medium tracking-wide text-muted-foreground uppercase"
+            >
+                Workspace
+            </legend>
             <div class="grid gap-2">
                 <Label for="organization">Organization</Label>
                 <Input
@@ -171,19 +200,30 @@ defineProps<{
                     name="project"
                     :default-value="defaults.project"
                     required
+                    aria-describedby="project-hint"
                 />
+                <p id="project-hint" class="text-xs text-muted-foreground">
+                    A project receives the errors of one app. You can add more
+                    projects later.
+                </p>
                 <InputError :message="errors.project" />
             </div>
+        </fieldset>
 
+        <div class="flex flex-col gap-3">
             <Button
                 type="submit"
-                class="mt-2 w-full"
+                class="w-full"
                 :disabled="processing"
                 data-test="setup-button"
             >
                 <Spinner v-if="processing" />
                 Create the owner account
             </Button>
+            <p class="text-center text-xs text-muted-foreground">
+                Next, rustybar shows the DSN of the project and the SDK
+                snippets.
+            </p>
         </div>
     </Form>
 </template>
