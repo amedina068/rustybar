@@ -43,7 +43,11 @@ return [
             'busy_timeout' => env('DB_BUSY_TIMEOUT', 5000),
             'journal_mode' => env('DB_JOURNAL_MODE', 'wal'),
             'synchronous' => env('DB_SYNCHRONOUS', 'normal'),
-            'transaction_mode' => 'DEFERRED',
+            // IMMEDIATE takes the write lock at BEGIN and waits for the busy
+            // timeout. A DEFERRED transaction that reads and then writes gets
+            // "database is locked" at once when another process wrote after
+            // the read. docs/schema.md, "Rules for both processes".
+            'transaction_mode' => env('DB_TRANSACTION_MODE', 'IMMEDIATE'),
         ],
 
         'mysql' => [

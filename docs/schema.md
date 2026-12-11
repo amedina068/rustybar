@@ -8,6 +8,7 @@ This document lists each table that the Rust ingest (`ingest/`) reads or writes.
 - At start, Rust checks that the `migrations` table has a row for `EXPECTED_MIGRATION` (`ingest/crates/ingest-db/src/schema.rs`). That name is the last migration file. If a migration changes a table in this document, set `EXPECTED_MIGRATION` to its name.
 - Rust reads the same `DB_*` variables as Laravel: `DB_CONNECTION` (`sqlite` or `pgsql`), `DB_DATABASE`, `DB_HOST`, `DB_PORT`, `DB_USERNAME`, `DB_PASSWORD`, and `DB_SEARCH_PATH` (Postgres, default `public`).
 - SQLite: both processes use WAL mode, a busy timeout of 5 seconds, and foreign keys on.
+- SQLite: both processes start each write transaction with `BEGIN IMMEDIATE`. Rust does this in `write_batch`. Laravel sets `transaction_mode` to `IMMEDIATE` (`DB_TRANSACTION_MODE`). In WAL mode, a `DEFERRED` transaction that reads and then writes gets `database is locked` at once when another process wrote after the read. The busy timeout does not apply to this case.
 - Postgres 17 is the second database. MySQL is not supported.
 
 ## Value formats
