@@ -16,6 +16,12 @@ return [
     'ingest' => [
         'enabled' => (bool) env('RUSTYBAR_INGEST', true),
         'health_url' => env('RUSTYBAR_INGEST_HEALTH_URL'),
+
+        // The spool of the ingest. rustybar:doctor and get-ingest-health read
+        // its size. The ingest answers 429 when the spool is larger than the
+        // limit. These names must match the variables of the ingest.
+        'spool_path' => env('RUSTYBAR_SPOOL_DIR', '/data/spool'),
+        'spool_max_bytes' => (int) env('RUSTYBAR_SPOOL_MAX_BYTES', 1024 * 1024 * 1024),
     ],
 
     /*

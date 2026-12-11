@@ -41,8 +41,11 @@ class InstallCommandTest extends TestCase
         $this->assertSame(['id' => $organization->id, 'name' => 'Acme', 'slug' => 'acme'], $json['data']['organization']);
         $this->assertSame($project->id, $json['data']['project']['id']);
         $this->assertMatchesRegularExpression('#^http://[0-9a-f]{32}@localhost:8080/'.$project->id.'$#', $json['data']['project']['dsn']);
-        $this->assertSame('http://localhost:8080/api/1/item/', $json['data']['project']['rollbar_endpoint']);
-        $this->assertMatchesRegularExpression('/^[0-9a-f]{32}$/', $json['data']['project']['rollbar_access_token']);
+        // rollbar-php, rollbar-laravel and pyrollbar add item/ to the endpoint. rollbar.js takes the full item URL.
+        $this->assertSame('http://localhost:8080/api/1/', $json['data']['project']['rollbar']['endpoint']);
+        $this->assertSame('http://localhost:8080/api/1/item/', $json['data']['project']['rollbar']['item_url']);
+        $this->assertMatchesRegularExpression('/^[0-9a-f]{32}$/', $json['data']['project']['rollbar']['access_token']);
+        $this->assertArrayNotHasKey('rollbar_endpoint', $json['data']['project']);
         $this->assertStringStartsWith('http://localhost:8080/login/link/', $json['data']['login_url']);
         $this->assertSame('http://localhost:8080', $json['data']['app_url']);
     }

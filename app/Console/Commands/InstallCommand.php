@@ -5,7 +5,10 @@ namespace App\Console\Commands;
 use App\Actions\Instance\CreateInstanceOwner;
 use App\Console\Commands\Concerns\WritesJsonOutput;
 use App\Models\User;
+use App\Support\Instance\ApiTokens;
 use App\Support\Instance\LoginLink;
+use App\Support\Instance\McpConnect;
+use App\Support\Instance\Projects;
 use Illuminate\Console\Command;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -22,7 +25,11 @@ use function Laravel\Prompts\text;
  *
  * The owner gets a random password that nobody sees. The command returns a
  * one-time `login_url` instead, and the DSN and the Rollbar token of the
- * first project.
+ * first project (`Projects::sdk()`).
+ *
+ * `--with-token=<name>` also creates a product API token for the owner and
+ * returns the `connect` object: the `claude mcp add` and `codex mcp add`
+ * lines for `/mcp`. Each run creates a new token.
  *
  * `--prepare` and its text output are part of the Docker entrypoint
  * (`deploy/docker/entrypoint.d/60-rustybar-setup.sh`). Keep them stable.
@@ -37,6 +44,7 @@ class InstallCommand extends Command
         {--organization= : The name of the first organization}
         {--project= : The name of the first project}
         {--prepare : Prepare the instance only, and create no account}
+        {--with-token= : Also create an API token with this name for the owner, and return the MCP connect commands}
         {--json : Write one JSON object to stdout}';
 
     protected $description = 'Prepare this instance and create the owner, the organization and the first project';
@@ -50,6 +58,10 @@ class InstallCommand extends Command
 
         if ($this->option('prepare')) {
             return $this->respond(self::EXIT_OK, ['status' => 'prepared', 'prepared' => $this->prepared]);
+        }
+
+        if ($this->option('with-token') !== null && trim((string) $this->option('with-token')) === '') {
+            return $this->failWith(self::EXIT_BAD_INPUT, 'invalid_token_name', 'The --with-token option needs a name.', 'Run the command again with --with-token=agent.');
         }
 
         if ($owner = User::query()->where('is_owner', true)->orderBy('id')->first()) {
@@ -144,16 +156,24 @@ class InstallCommand extends Command
             'organization' => $organization
                 ? ['id' => $organization->id, 'name' => $organization->name, 'slug' => $organization->slug]
                 : null,
-            'project' => $project?->connectionDetails(),
+            'project' => $project ? Projects::sdk($project) : null,
             'app_url' => (string) config('app.url'),
             'login_url' => LoginLink::create($owner),
             'login_url_expires_in_minutes' => LoginLink::MINUTES,
             'next_steps' => [
                 'sentry' => 'Set the DSN of the Sentry SDK to project.dsn.',
-                'rollbar' => 'Set the endpoint of the Rollbar SDK to project.rollbar_endpoint and the access token to project.rollbar_access_token.',
+                'rollbar' => 'Set the access token of the Rollbar SDK to project.rollbar.access_token. For rollbar-php, rollbar-laravel and pyrollbar, set the endpoint to project.rollbar.endpoint. For rollbar.js, set the endpoint to project.rollbar.item_url.',
             ],
             'prepared' => $this->prepared,
         ];
+
+        // Each run with --with-token creates a new token. A token value is
+        // shown one time, so a second run cannot return the first token.
+        if (($tokenName = $this->option('with-token')) !== null) {
+            $token = ApiTokens::create($owner, (string) $tokenName);
+            $data['token'] = ApiTokens::describe($token->accessToken) + ['value' => $token->plainTextToken];
+            $data['connect'] = McpConnect::summary($token->plainTextToken);
+        }
 
         if (! $this->wantsJson()) {
             $this->printResult($data);
@@ -176,9 +196,22 @@ class InstallCommand extends Command
             $this->line("  Send the errors of \"{$data['project']['name']}\" with a Sentry SDK. Use this DSN:");
             $this->line("  {$data['project']['dsn']}");
             $this->newLine();
-            $this->line('  Or use a Rollbar SDK with this endpoint and access token:');
-            $this->line("  {$data['project']['rollbar_endpoint']}");
-            $this->line("  {$data['project']['rollbar_access_token']}");
+            $this->line('  Or use a Rollbar SDK with this access token:');
+            $this->line("  {$data['project']['rollbar']['access_token']}");
+            $this->line('  The endpoint for rollbar-php, rollbar-laravel and pyrollbar:');
+            $this->line("  {$data['project']['rollbar']['endpoint']}");
+            $this->line('  The endpoint for rollbar.js:');
+            $this->line("  {$data['project']['rollbar']['item_url']}");
+        }
+
+        if (isset($data['token'], $data['connect'])) {
+            $this->newLine();
+            $this->line("  API token \"{$data['token']['name']}\": {$data['token']['value']}");
+            $this->line('  Keep this token now. The command does not show it again.');
+            $this->newLine();
+            $this->line('  Connect Claude Code. Export the token, then add the server:');
+            $this->line('  '.$data['connect']['env']);
+            $this->line('  '.$data['connect']['claude']);
         }
 
         $this->newLine();

@@ -65,6 +65,15 @@ return [
             'replace_placeholders' => true,
         ],
 
+        // One line for each call of the instance-admin MCP server, with no
+        // secret value (App\Mcp\Admin\AdminTool).
+        'mcp-admin' => [
+            'driver' => 'daily',
+            'path' => storage_path('logs/mcp-admin.log'),
+            'level' => 'info',
+            'days' => 90,
+        ],
+
         'daily' => [
             'driver' => 'daily',
             'path' => storage_path('logs/laravel.log'),

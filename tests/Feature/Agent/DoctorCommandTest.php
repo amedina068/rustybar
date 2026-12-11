@@ -1,0 +1,184 @@
+<?php
+
+namespace Tests\Feature\Agent;
+
+use App\Models\IssueSignal;
+use App\Support\Instance\Heartbeats;
+use App\Support\Instance\IngestHealth;
+use App\Support\Instance\InstanceDoctor;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Http;
+use Tests\Concerns\CreatesOwner;
+use Tests\Concerns\RunsJsonCommands;
+use Tests\TestCase;
+
+class DoctorCommandTest extends TestCase
+{
+    use CreatesOwner, RefreshDatabase, RunsJsonCommands;
+
+    private string $spool;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        Http::preventStrayRequests();
+        Http::fake(['http://127.0.0.1:8081/healthz' => Http::response(['status' => 'ok', 'version' => '0.1.0'])]);
+
+        $this->spool = storage_path('framework/testing/spool-'.getmypid());
+        File::deleteDirectory($this->spool);
+        File::ensureDirectoryExists($this->spool);
+        config(['rustybar.ingest.spool_path' => $this->spool, 'rustybar.ingest.spool_max_bytes' => 1000]);
+    }
+
+    protected function tearDown(): void
+    {
+        File::deleteDirectory($this->spool);
+        parent::tearDown();
+    }
+
+    /**
+     * @param  array<string, mixed>  $json
+     * @return array<string, array{id: string, status: string, message: string, fix: string}>
+     */
+    private function checks(array $json): array
+    {
+        return collect($json['data']['checks'])->keyBy('id')->all();
+    }
+
+    public function test_the_checks_of_a_new_install(): void
+    {
+        $this->createOwner();
+
+        [$exit, $json] = $this->runJson('rustybar:doctor');
+
+        $checks = $this->checks($json);
+        $this->assertSame([
+            'app_key', 'database', 'migrations', 'schema_marker', 'storage_writable', 'storage_link', 'ingest', 'spool',
+            'queue_heartbeat', 'scheduler_heartbeat', 'alert_dispatcher', 'cache_store', 'mail', 'owner',
+        ], array_keys($checks));
+        $this->assertSame('ok', $checks['database']['status']);
+        $this->assertSame('ok', $checks['schema_marker']['status']);
+        $this->assertSame('ok', $checks['ingest']['status']);
+        $this->assertSame('ok', $checks['spool']['status']);
+        $this->assertSame('ok', $checks['alert_dispatcher']['status']);
+        // MAIL_MAILER=array in the tests: a new install has no mail yet.
+        $this->assertSame('warn', $checks['mail']['status']);
+        $this->assertNotSame('', $checks['mail']['fix']);
+        $this->assertSame(count($checks), array_sum($json['data']['summary']));
+
+        foreach ($checks as $check) {
+            $this->assertSame($check['status'] === 'ok', $check['fix'] === '', $check['id']);
+        }
+
+        // A warning does not change the exit code.
+        $failed = array_filter($checks, fn (array $check): bool => $check['status'] === 'fail');
+        $this->assertSame($failed === [] ? 0 : 1, $exit);
+        $this->assertCount(count($failed), $json['errors']);
+    }
+
+    public function test_an_ingest_that_does_not_answer_fails(): void
+    {
+        Http::fake(['http://127.0.0.1:8081/healthz' => Http::failedConnection()]);
+
+        [$exit, $json] = $this->runJson('rustybar:doctor');
+
+        $this->assertSame(1, $exit);
+        $this->assertSame('fail', $this->checks($json)['ingest']['status']);
+        $this->assertContains('ingest', array_column($json['errors'], 'code'));
+    }
+
+    public function test_the_spool_check_reads_the_size_and_the_limit(): void
+    {
+        File::put($this->spool.'/a.json', str_repeat('x', 850));
+
+        [, $json] = $this->runJson('rustybar:doctor');
+        $this->assertSame('warn', $this->checks($json)['spool']['status']);
+
+        File::put($this->spool.'/b.json', str_repeat('x', 200));
+
+        [$exit, $json] = $this->runJson('rustybar:doctor');
+        $this->assertSame('fail', $this->checks($json)['spool']['status']);
+        $this->assertStringContainsString('429', $this->checks($json)['spool']['message']);
+        $this->assertSame(1, $exit);
+    }
+
+    public function test_fix_creates_a_missing_spool_folder_and_runs_no_unsafe_fix(): void
+    {
+        File::deleteDirectory($this->spool);
+
+        [, $json] = $this->runJson('rustybar:doctor');
+        $this->assertSame('warn', $this->checks($json)['spool']['status']);
+        $this->assertDirectoryDoesNotExist($this->spool);
+
+        [, $json] = $this->runJson('rustybar:doctor', ['--fix' => true]);
+        $spool = $this->checks($json)['spool'];
+        $this->assertSame('ok', $spool['status']);
+        $this->assertTrue($spool['fixed']);
+        $this->assertDirectoryExists($this->spool);
+        $this->assertSame(['storage_link', 'spool'], InstanceDoctor::SAFE_FIXES);
+    }
+
+    public function test_the_schema_marker_must_have_run(): void
+    {
+        DB::table('migrations')->where('migration', IngestHealth::SCHEMA_MIGRATION)->delete();
+
+        [$exit, $json] = $this->runJson('rustybar:doctor');
+
+        $this->assertSame(1, $exit);
+        $this->assertSame('fail', $this->checks($json)['schema_marker']['status']);
+    }
+
+    public function test_the_schema_marker_is_the_migration_that_rust_expects(): void
+    {
+        $source = (string) file_get_contents(base_path('ingest/crates/ingest-db/src/schema.rs'));
+        preg_match('/pub const EXPECTED_MIGRATION: &str = "([^"]+)";/', $source, $match);
+
+        $this->assertSame($match[1] ?? null, IngestHealth::SCHEMA_MIGRATION);
+    }
+
+    public function test_the_alert_dispatcher_warns_when_signals_wait(): void
+    {
+        $this->createOwner();
+        IssueSignal::factory()->create(['created_at' => now()->subMinutes(20)]);
+        IssueSignal::factory()->create(['created_at' => now()]);
+
+        [, $json] = $this->runJson('rustybar:doctor');
+
+        $check = $this->checks($json)['alert_dispatcher'];
+        $this->assertSame('warn', $check['status']);
+        $this->assertStringContainsString('1 alert signal', $check['message']);
+    }
+
+    public function test_fresh_heartbeats_are_ok(): void
+    {
+        config(['queue.default' => 'database']);
+        Heartbeats::beat(Heartbeats::QUEUE);
+        Heartbeats::beat(Heartbeats::SCHEDULER);
+
+        [, $json] = $this->runJson('rustybar:doctor');
+
+        $this->assertSame('ok', $this->checks($json)['queue_heartbeat']['status']);
+        $this->assertSame('ok', $this->checks($json)['scheduler_heartbeat']['status']);
+    }
+
+    public function test_fix_with_json_writes_one_json_object(): void
+    {
+        $exit = Artisan::call('rustybar:doctor', ['--fix' => true, '--json' => true]);
+
+        $this->assertIsArray(json_decode(Artisan::output(), true));
+        $this->assertContains($exit, [0, 1]);
+    }
+
+    public function test_the_text_output_has_a_fix_line_for_each_problem(): void
+    {
+        Artisan::call('rustybar:doctor');
+        $output = Artisan::output();
+
+        $this->assertStringContainsString('owner', $output);
+        $this->assertStringContainsString('Fix: ', $output);
+        $this->assertMatchesRegularExpression('/\d+ ok, \d+ warn, \d+ fail\./', $output);
+    }
+}
