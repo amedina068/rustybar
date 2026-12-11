@@ -97,6 +97,8 @@ class ProxyServerTest(unittest.TestCase):
 
         path, headers, body = upstream.seen[0]
         self.assertEqual(path, "/api/3/envelope/")
+        # The proxy keeps the Host of the SDK, so that Laravel sees the host of APP_URL.
+        self.assertEqual(headers["Host"], f"127.0.0.1:{server.server_port}")
         self.assertEqual(headers["Content-Encoding"], "gzip")
         self.assertEqual(gzip.decompress(body), b'{"x":1}')
         logged = records[0]

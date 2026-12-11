@@ -42,7 +42,9 @@ except ImportError:  # The unit tests run on hosts with no brotli module.
     brotli = None
 
 MODES = {"plain", "gzip", "br", "textplain"}
-HOP_HEADERS = {"connection", "keep-alive", "transfer-encoding", "te", "trailer", "upgrade", "proxy-connection", "host"}
+# The proxy keeps the Host header of the SDK (http://rustybar:8080, the host
+# of APP_URL), because Laravel answers 400 to an unknown host.
+HOP_HEADERS = {"connection", "keep-alive", "transfer-encoding", "te", "trailer", "upgrade", "proxy-connection"}
 
 
 def split_prefix(path: str) -> tuple[str, str, str]:
@@ -178,7 +180,7 @@ def make_server(
                 data = response.read()
                 connection.close()
                 status = response.status
-                out_headers = [(k, v) for k, v in response.getheaders() if k.lower() not in HOP_HEADERS | {"content-length"}]
+                out_headers = [(k, v) for k, v in response.getheaders() if k.lower() not in HOP_HEADERS | {"content-length", "host"}]
                 record["status"] = status
                 record["resp"] = {
                     "retry_after": response.getheader("Retry-After"),

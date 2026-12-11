@@ -36,7 +36,7 @@ These are the checks of section 10 of the plan. Each target gets one row in the 
 
 A cell can also show `gap`. A gap is a known limit of the SDK, not of rustybar, and it does not fail the run. The case file names the limit and its evidence. For example, `sdk_ignores_retry_after` in `case.json`: the `rate_limit` check then needs only the `429` with `Retry-After` from rustybar. The report lists each gap under the table.
 
-The `harness` row needs no SDK. It checks the install output, `GET /ingest/healthz` through the proxy, the proxy log, and a read of the database.
+The `harness` row needs no SDK. It checks the install output, the public answer of `GET /ingest/healthz` through the proxy (only `{"status":"ok"}`), the full health JSON on `127.0.0.1:8081` in the container (`healthz_full`), the proxy log, and a read of the database. The proxy keeps the `Host` header of the SDK, because Laravel answers 400 to a host that is not the host of `APP_URL`.
 
 Some cases turn off an SDK feature that hides what rustybar does. The comment in the case file says why:
 

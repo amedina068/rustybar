@@ -180,10 +180,19 @@ def harness_checks(run: Run, envelope: dict[str, Any], store: DbStore, ready_sec
     try:
         answer = json.loads(result.stdout)
         body = json.loads(answer["body"])
-        health = checks.health(answer["status"], body)
+        health = checks.public_health(answer["status"], body)
     except (json.JSONDecodeError, KeyError) as error:
         health = checks.Result(checks.FAIL, f"GET /ingest/healthz through the proxy failed: {(result.stdout + result.stderr).strip()[-200:]} ({error})")
     run.add(target, sdk, "healthz", "healthz", health)
+
+    # Only a client on the loopback gets the full JSON (docs/ingest-health.md).
+    result = sh(["docker", "exec", CORE, "curl", "-s", "-w", "\\n%{http_code}", "http://127.0.0.1:8081/healthz"], check=False, timeout=30)
+    body_text, _, code = result.stdout.rstrip().rpartition("\n")
+    try:
+        full = checks.health(int(code), json.loads(body_text))
+    except ValueError as error:
+        full = checks.Result(checks.FAIL, f"GET http://127.0.0.1:8081/healthz in the container failed: {result.stdout[-200:]} ({error})")
+    run.add(target, sdk, "healthz", "healthz_full", full)
 
     logged = [r for r in read_proxy_log(run) if r["path"] == "/ingest/healthz"]
     ok = bool(logged) and logged[-1]["status"] == 200
@@ -439,7 +448,7 @@ def summarize(rows: list[Row]) -> list[dict[str, Any]]:
 
 def markdown(run: Run) -> str:
     summary = summarize(run.rows)
-    columns = [c for c in ["install", "healthz", "proxy_log", "db_read", *CHECK_NAMES, "case_run"] if any(c in s["cells"] for s in summary)]
+    columns = [c for c in ["install", "healthz", "healthz_full", "proxy_log", "db_read", *CHECK_NAMES, "case_run"] if any(c in s["cells"] for s in summary)]
     symbol = {checks.PASS: "pass", checks.FAIL: "**FAIL**", checks.SKIP: "skip", checks.GAP: "gap", None: "-"}
     lines = [
         f"Image: `{run.image}`. SDK versions: {'latest' if run.latest else 'pinned (compat/versions.lock)'}. Start: {run.started}.",

@@ -199,6 +199,20 @@ class CountTest(unittest.TestCase):
         self.assertIn("times_seen is 7", result.message)
 
 
+class PublicHealthTest(unittest.TestCase):
+    def test_passes_with_only_the_status(self):
+        self.assertEqual(checks.public_health(200, {"status": "ok"}).status, "pass")
+
+    def test_fails_when_the_public_answer_shows_more(self):
+        result = checks.public_health(200, {"status": "ok", "version": "0.1.0", "ingest": {}})
+        self.assertEqual(result.status, "fail")
+        self.assertIn("ingest", result.message)
+        self.assertIn("version", result.message)
+
+    def test_fails_with_another_status(self):
+        self.assertIn("503", checks.public_health(503, {"status": "fail"}).message)
+
+
 class HealthTest(unittest.TestCase):
     BODY = {
         "status": "ok",

@@ -207,8 +207,23 @@ def count(issues: list[dict[str, Any]], expected: int, events_stored: int) -> Re
     return Result(PASS, f"1 issue, times_seen {seen}")
 
 
+def public_health(status: int | None, body: Any) -> Result:
+    """GET /ingest/healthz from outside the container answers only {"status":"ok"} (docs/ingest-health.md)."""
+    problems = []
+    if status != 200:
+        problems.append(f"the status code is {status}, expected 200")
+    if body != {"status": "ok"}:
+        extra = sorted(set(body) - {"status"}) if isinstance(body, dict) else []
+        problems.append(f"the body is {str(body)[:120]}, expected only {{\"status\":\"ok\"}}")
+        if extra:
+            problems.append(f"the public answer shows {', '.join(extra)}")
+    if problems:
+        return Result(FAIL, "GET /ingest/healthz through the proxy: " + "; ".join(problems))
+    return Result(PASS, 'public answer {"status":"ok"}')
+
+
 def health(status: int | None, body: Any) -> Result:
-    """GET /ingest/healthz answers the JSON of docs/ingest-health.md."""
+    """GET /healthz on 127.0.0.1:8081 answers the full JSON of docs/ingest-health.md."""
     body = body if isinstance(body, dict) else {}
     ingest = body.get("ingest") if isinstance(body.get("ingest"), dict) else {}
     spool = ingest.get("spool") if isinstance(ingest.get("spool"), dict) else {}
