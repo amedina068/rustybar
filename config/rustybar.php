@@ -53,4 +53,23 @@ return [
         'allow_private' => (bool) env('RUSTYBAR_ALLOW_PRIVATE_WEBHOOKS', false),
     ],
 
+    /*
+    |--------------------------------------------------------------------------
+    | Proxies and hosts
+    |--------------------------------------------------------------------------
+    |
+    | The app always trusts the X-Forwarded-* headers from 127.0.0.1 and ::1,
+    | the address of the bundled Caddy. TRUSTED_PROXIES adds the addresses of
+    | another proxy, for example 172.17.0.1 for a proxy on the Docker host.
+    |
+    | The app answers for the host of APP_URL and the loopback names.
+    | TRUSTED_HOSTS adds other host names. The links in emails always use
+    | APP_URL.
+    |
+    */
+
+    'trusted_proxies' => array_values(array_filter(array_map('trim', explode(',', (string) env('TRUSTED_PROXIES', ''))))),
+
+    'trusted_hosts' => array_values(array_filter(array_map('trim', explode(',', (string) env('TRUSTED_HOSTS', ''))))),
+
 ];
