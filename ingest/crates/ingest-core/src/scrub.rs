@@ -3,8 +3,8 @@
 //!
 //! The extra rules of a project are in `projects.scrub_rules`. The Laravel
 //! app writes a JSON array of lowercase key words, for example
-//! `["iban","phone"]`. A key whose lowercase name contains one of the words
-//! gets `[Filtered]`, as in default rule 3.
+//! `["iban","phone"]`. A key whose normal form (`normal_key`) contains one
+//! of the words gets `[Filtered]`, as in default rule 3.
 //!
 //! The scrubber also reads two object items:
 //!
@@ -22,8 +22,9 @@ use serde_json::{Map, Value};
 
 use crate::model::{Event, FILTERED};
 
-/// The words of default rule 3.
-const SENSITIVE_WORDS: [&str; 19] = [
+/// The words of default rule 3. The scrubber compares them with the key
+/// after `normal_key`.
+const SENSITIVE_WORDS: [&str; 20] = [
     "password",
     "passwd",
     "pwd",
@@ -39,6 +40,7 @@ const SENSITIVE_WORDS: [&str; 19] = [
     "csrf",
     "xsrf",
     "private_key",
+    "client_secret",
     "credit_card",
     "card_number",
     "cvv",
@@ -89,7 +91,7 @@ impl Scrubber {
                 continue;
             }
             match kind {
-                "key" => scrubber.words.push(value.to_lowercase()),
+                "key" => scrubber.words.push(normal_key(value)),
                 "pattern" => {
                     if let Ok(regex) = RegexBuilder::new(value)
                         .size_limit(PATTERN_SIZE_LIMIT)
@@ -227,14 +229,80 @@ impl Scrubber {
                 *value = Value::String(FILTERED.into());
             }
         }
-        for key in ["data", "env"] {
-            if let Some(value) = request.get_mut(key) {
-                self.deep(value);
+        let form = request
+            .get("headers")
+            .and_then(Value::as_object)
+            .and_then(|headers| {
+                headers
+                    .iter()
+                    .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
+            })
+            .and_then(|(_, value)| value.as_str())
+            .is_some_and(|value| {
+                value
+                    .trim()
+                    .to_ascii_lowercase()
+                    .starts_with("application/x-www-form-urlencoded")
+            });
+        match request.get_mut("data") {
+            Some(Value::String(body)) => {
+                if let Some(scrubbed) = self.body_string(body, form) {
+                    *body = scrubbed;
+                }
             }
+            Some(value) => self.deep(value),
+            None => {}
+        }
+        if let Some(value) = request.get_mut("env") {
+            self.deep(value);
         }
         if let Some(Value::String(query)) = request.get_mut("query_string") {
             *query = self.query_string(query);
         }
+        if let Some(Value::String(url)) = request.get_mut("url") {
+            *url = self.url(url);
+        }
+    }
+
+    /// Scrubs a body that the SDK sent as a string, for example
+    /// `email=a&password=b` from @sentry/node with Express. A JSON object or
+    /// array gets the rules of `deep` and stays a string. A form body
+    /// (`form` is true for `application/x-www-form-urlencoded`) or a string
+    /// of `k=v&k=v` pairs gets the rules of `query_string`. Other text gets
+    /// rule 4 only. It returns `None` when the string does not change.
+    fn body_string(&self, body: &str, form: bool) -> Option<String> {
+        let trimmed = body.trim_start();
+        if (trimmed.starts_with('{') || trimmed.starts_with('['))
+            && let Ok(mut value) = serde_json::from_str::<Value>(body)
+        {
+            self.deep(&mut value);
+            return serde_json::to_string(&value).ok();
+        }
+        if form || is_pairs(body) {
+            return Some(self.query_string(body));
+        }
+        match self.text(body) {
+            Cow::Owned(scrubbed) => Some(scrubbed),
+            Cow::Borrowed(_) => None,
+        }
+    }
+
+    /// Applies the `query_string` rules to the query of a URL. The path and
+    /// the fragment stay.
+    fn url(&self, url: &str) -> String {
+        let (rest, fragment) = match url.split_once('#') {
+            Some((rest, fragment)) => (rest, Some(fragment)),
+            None => (url, None),
+        };
+        let Some((path, query)) = rest.split_once('?') else {
+            return url.to_string();
+        };
+        let mut scrubbed = format!("{path}?{}", self.query_string(query));
+        if let Some(fragment) = fragment {
+            scrubbed.push('#');
+            scrubbed.push_str(fragment);
+        }
+        scrubbed
     }
 
     /// Applies rule 3 to the keys and rule 4 to the strings, at all depths.
@@ -264,9 +332,9 @@ impl Scrubber {
     }
 
     fn sensitive_key(&self, key: &str) -> bool {
-        let lower = key.to_lowercase();
-        (self.defaults && SENSITIVE_WORDS.iter().any(|word| lower.contains(word)))
-            || self.words.iter().any(|word| lower.contains(word.as_str()))
+        let key = normal_key(key);
+        (self.defaults && SENSITIVE_WORDS.iter().any(|word| key.contains(word)))
+            || self.words.iter().any(|word| key.contains(word.as_str()))
     }
 
     fn text_value(&self, value: &mut Value) {
@@ -313,6 +381,22 @@ impl Scrubber {
             .collect::<Vec<_>>()
             .join("&")
     }
+}
+
+/// True when the text is `k=v` pairs joined by `&`: each part has `=`, and
+/// each key is not empty and has no white space.
+fn is_pairs(text: &str) -> bool {
+    !text.is_empty()
+        && text.split('&').all(|pair| {
+            pair.split_once('=')
+                .is_some_and(|(key, _)| !key.is_empty() && !key.contains(char::is_whitespace))
+        })
+}
+
+/// The form of a key for rule 3: lowercase, with `_` in place of each `-`
+/// and each space. So `X-Api-Key` and `Client Secret` match.
+fn normal_key(key: &str) -> String {
+    key.to_lowercase().replace(['-', ' '], "_")
 }
 
 /// Rule 4: a run of 13 to 19 digits that passes the Luhn check becomes
@@ -455,6 +539,150 @@ mod tests {
         assert_eq!(scrubbed["user"]["data"]["session_id"], FILTERED);
         assert_eq!(scrubbed["contexts"]["billing"]["stripe_secret"], FILTERED);
         assert_eq!(scrubbed["contexts"]["billing"]["plan"], "pro");
+    }
+
+    #[test]
+    fn hyphens_spaces_and_case_do_not_hide_a_key() {
+        let raw = event(json!({
+            "request": {"headers": {
+                "X-Api-Key": "k1",
+                "X-Access-Key": "k2",
+                "X-Session-Id": "k3",
+                "X-XSRF-TOKEN": "k4",
+                "Accept": "a",
+            }},
+            "extra": {
+                "api-key": "k5",
+                "access-key": "k6",
+                "private-key": "k7",
+                "client-secret": "k8",
+                "Client Secret": "k9",
+                "PRIVATE KEY": "k10",
+                "page": "2",
+            },
+        }));
+
+        let scrubbed = serde_json::to_value(Scrubber::defaults().scrub(raw)).unwrap();
+
+        for header in ["X-Api-Key", "X-Access-Key", "X-Session-Id", "X-XSRF-TOKEN"] {
+            assert_eq!(scrubbed["request"]["headers"][header], FILTERED, "{header}");
+        }
+        assert_eq!(scrubbed["request"]["headers"]["Accept"], "a");
+        for key in [
+            "api-key",
+            "access-key",
+            "private-key",
+            "client-secret",
+            "Client Secret",
+            "PRIVATE KEY",
+        ] {
+            assert_eq!(scrubbed["extra"][key], FILTERED, "{key}");
+        }
+        assert_eq!(scrubbed["extra"]["page"], "2");
+    }
+
+    #[test]
+    fn a_project_word_matches_with_hyphens_and_spaces() {
+        let rules = json!(["phone_number"]);
+        let raw = event(json!({"extra": {"Phone-Number": "555-0100", "phone number": "555-0101"}}));
+
+        let scrubbed = serde_json::to_value(Scrubber::new(true, Some(&rules)).scrub(raw)).unwrap();
+
+        assert_eq!(scrubbed["extra"]["Phone-Number"], FILTERED);
+        assert_eq!(scrubbed["extra"]["phone number"], FILTERED);
+    }
+
+    #[test]
+    fn the_query_of_the_request_url_is_scrubbed() {
+        let raw = event(json!({
+            "request": {"url": "https://shop.example.com/cart/42?api-key=abc&page=2#top"},
+        }));
+
+        let scrubbed = serde_json::to_value(Scrubber::defaults().scrub(raw)).unwrap();
+
+        assert_eq!(
+            scrubbed["request"]["url"],
+            "https://shop.example.com/cart/42?api-key=[Filtered]&page=2#top"
+        );
+    }
+
+    #[test]
+    fn tags_the_user_id_and_the_transaction_stay() {
+        // Grouping and search need these values. docs/event-model.md
+        // records this decision.
+        let raw = event(json!({
+            "transaction": "/reset-password/{token}",
+            "tags": {"session": "abc", "api_key": "k"},
+            "user": {"id": "token-42"},
+        }));
+
+        let scrubbed = serde_json::to_value(Scrubber::defaults().scrub(raw)).unwrap();
+
+        assert_eq!(scrubbed["transaction"], "/reset-password/{token}");
+        assert_eq!(scrubbed["tags"]["session"], "abc");
+        assert_eq!(scrubbed["tags"]["api_key"], "k");
+        assert_eq!(scrubbed["user"]["id"], "token-42");
+    }
+
+    #[test]
+    fn the_default_words_include_the_secret_words() {
+        for word in [
+            "secret",
+            "access_key",
+            "private_key",
+            "client_secret",
+            "session",
+            "csrf",
+            "xsrf",
+        ] {
+            assert!(SENSITIVE_WORDS.contains(&word), "{word}");
+        }
+    }
+
+    #[test]
+    fn a_form_body_string_is_scrubbed_as_pairs() {
+        // @sentry/node 11.27.0 with Express sends the form body as a string.
+        let raw = event(json!({
+            "request": {
+                "method": "POST",
+                "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+                "data": "email=ana%40example.com&password=hunter2-secret",
+            },
+        }));
+
+        let scrubbed = serde_json::to_value(Scrubber::defaults().scrub(raw)).unwrap();
+
+        assert_eq!(
+            scrubbed["request"]["data"],
+            "email=ana%40example.com&password=[Filtered]"
+        );
+    }
+
+    #[test]
+    fn a_body_string_with_pairs_or_json_is_scrubbed() {
+        // No content type, but the string is `k=v&k=v` pairs.
+        let raw = event(json!({"request": {"data": "user=ana&api-key=k1&card=4111111111111111"}}));
+        let scrubbed = serde_json::to_value(Scrubber::defaults().scrub(raw)).unwrap();
+        assert_eq!(
+            scrubbed["request"]["data"],
+            "user=ana&api-key=[Filtered]&card=[Filtered]"
+        );
+
+        // A JSON string stays a string, with the parsed object scrubbed.
+        let raw = event(json!({"request": {
+            "headers": {"content-type": "application/json"},
+            "data": "{\"user\":\"ana\",\"password\":\"p\"}",
+        }}));
+        let scrubbed = serde_json::to_value(Scrubber::defaults().scrub(raw)).unwrap();
+        assert_eq!(
+            scrubbed["request"]["data"],
+            "{\"user\":\"ana\",\"password\":\"[Filtered]\"}"
+        );
+
+        // Free text is not pairs. Only the card rule applies.
+        let raw = event(json!({"request": {"data": "total = 5 & password later"}}));
+        let scrubbed = serde_json::to_value(Scrubber::defaults().scrub(raw)).unwrap();
+        assert_eq!(scrubbed["request"]["data"], "total = 5 & password later");
     }
 
     #[test]

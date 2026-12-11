@@ -3,7 +3,9 @@
 # checks the status code of each answer.
 #
 # The cases are early answers to large bodies: 401, 403, 413 and 429.
-# NGINX must give these codes to the SDK. It must not answer 502.
+# NGINX must give these codes to the SDK. It must not answer 502. The
+# script also sends a gzip bomb with no key, and checks that the health
+# route of NGINX shows no detail.
 #
 # Usage: test-image.sh <image> [host port]
 # The script needs docker, curl and python3. It removes its container and
@@ -54,7 +56,7 @@ sleep 7
 
 # The request bodies.
 python3 - "$work" <<'PYTHON'
-import json, os, sys
+import gzip, json, os, sys
 
 work = sys.argv[1]
 
@@ -80,6 +82,10 @@ write("item-2mb", json.dumps({"data": {"body": {"message": {"body": "x" * 2_000_
 write("item-500kb", json.dumps({"data": {"body": {"message": {"body": "x" * 500_000}}}}).encode())
 write("body-60mb", b"x" * 60 * 1024 * 1024)
 write("event-small", json.dumps({"message": "Image test", "platform": "python"}).encode())
+
+# A gzip body of about 1 MiB that decodes to about 1 GiB of "{}" lines.
+member = gzip.compress(b"{}\n" * 350_000, 9)
+write("bomb.gz", member * (1024 * 1024 // len(member)))
 PYTHON
 
 failed=0
@@ -131,6 +137,30 @@ if ! grep -qi '^retry-after:' "$work/headers" || ! grep -qi '^x-sentry-rate-limi
     echo "FAIL  the 429 has no Retry-After or X-Sentry-Rate-Limits header"
     failed=1
 fi
+check "403 for a gzip bomb with no key (no decode)" 403 \
+    --data-binary @"$work/bomb.gz" -H 'Content-Type: application/x-sentry-envelope' \
+    -H 'Content-Encoding: gzip' --max-time 5 "$base/api/900/envelope/"
+check "403 for a gzip bomb with an unknown key (no decode)" 403 \
+    --data-binary @"$work/bomb.gz" -H 'Content-Type: application/x-sentry-envelope' \
+    -H 'Content-Encoding: gzip' --max-time 5 \
+    "$base/api/900/envelope/?sentry_key=00000000000000000000000000000000"
+
+# The health route of NGINX shows only the status. The app reads the full
+# JSON on 127.0.0.1:8081.
+public=$(curl -s "$base/ingest/healthz")
+if [ "$public" = '{"status":"ok"}' ]; then
+    echo "ok    /ingest/healthz shows only the status"
+else
+    echo "FAIL  /ingest/healthz shows more than the status: $public"
+    failed=1
+fi
+if docker exec "$name" curl -s http://127.0.0.1:8081/healthz | grep -q '"version"'; then
+    echo "ok    127.0.0.1:8081/healthz shows the full JSON"
+else
+    echo "FAIL  127.0.0.1:8081/healthz does not show the full JSON"
+    failed=1
+fi
+
 check "200 for a small event" 200 \
     --data-binary @"$work/event-small" -H 'Content-Type: application/json' \
     "$base/api/900/store/?sentry_key=$sentry_key"

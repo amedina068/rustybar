@@ -5,9 +5,13 @@
 //! - `POST /api/1/item/`: the Rollbar route (`rollbar`).
 //! - `GET /healthz`: the health of the database, the spool and the worker.
 //!
-//! A handler checks the key, applies the rate limits, writes the event to
-//! the spool, and answers. The worker (`worker`) writes the spooled events
-//! to the database.
+//! A handler checks the key, decodes the body, applies the rate limits,
+//! writes the event to the spool, and answers. The worker (`worker`) writes
+//! the spooled events to the database.
+//!
+//! A handler checks the key before it decodes the body. The decompression
+//! and the parse run on the blocking threads, and a semaphore limits the
+//! decodes that run at the same time (`AppState::decode`).
 
 pub mod body;
 pub mod keys;
@@ -32,11 +36,11 @@ use axum::{Json, Router};
 use chrono::{DateTime, Utc};
 use ingest_db::Db;
 use serde_json::{Value, json};
-use tokio::sync::watch;
+use tokio::sync::{Semaphore, watch};
 
 use crate::keys::KeyCache;
 use crate::metrics::Metrics;
-use crate::ratelimit::RateLimiter;
+use crate::ratelimit::{FailureLimiter, RateLimiter};
 use crate::spool::Spool;
 use crate::worker::Worker;
 
@@ -52,6 +56,14 @@ pub const DEFAULT_SPOOL_DIR: &str = "/data/spool";
 pub const DEFAULT_SPOOL_MAX_MB: u64 = 512;
 /// The events of one database transaction.
 pub const DEFAULT_BATCH_SIZE: usize = 500;
+/// The events that a project accepts each minute when its key and the
+/// project have no rate limit. RUSTYBAR_DEFAULT_RATE_LIMIT changes it.
+pub const DEFAULT_RATE_LIMIT: i64 = 1000;
+/// The part of the spool, in percent, that one project can fill.
+/// RUSTYBAR_SPOOL_PROJECT_MAX_PERCENT changes it.
+pub const DEFAULT_SPOOL_PROJECT_MAX_PERCENT: u64 = 50;
+/// The time that a request waits for a decode slot. Then it gets 429.
+pub const DEFAULT_DECODE_WAIT: Duration = Duration::from_secs(1);
 /// The time between two checks of the key cache.
 pub const RELOAD_INTERVAL: Duration = Duration::from_secs(5);
 
@@ -99,19 +111,44 @@ pub struct Settings {
     pub spool_dir: PathBuf,
     pub spool_max_bytes: u64,
     pub batch_size: usize,
+    /// The rate limit of a project when its key and the project have no
+    /// limit. None means no limit.
+    pub default_rate_limit: Option<i64>,
+    /// The part of the spool, in percent, that one project can fill.
+    pub spool_project_max_percent: u64,
+    /// The decodes that can run at the same time: two for each CPU.
+    pub decode_slots: usize,
+    /// The time that a request waits for a decode slot.
+    pub decode_wait: Duration,
 }
 
 impl Settings {
     pub fn new(spool_dir: impl Into<PathBuf>) -> Self {
+        let cpus = std::thread::available_parallelism().map_or(1, usize::from);
         Self {
             spool_dir: spool_dir.into(),
             spool_max_bytes: DEFAULT_SPOOL_MAX_MB * 1024 * 1024,
             batch_size: DEFAULT_BATCH_SIZE,
+            default_rate_limit: Some(DEFAULT_RATE_LIMIT),
+            spool_project_max_percent: DEFAULT_SPOOL_PROJECT_MAX_PERCENT,
+            decode_slots: cpus * 2,
+            decode_wait: DEFAULT_DECODE_WAIT,
         }
     }
 
-    /// Reads RUSTYBAR_SPOOL_DIR, RUSTYBAR_SPOOL_MAX_MB and
-    /// RUSTYBAR_INGEST_BATCH. An empty value is the same as no value.
+    /// The share of the spool of one project, in bytes.
+    pub fn spool_project_max_bytes(&self) -> u64 {
+        (self
+            .spool_max_bytes
+            .saturating_mul(self.spool_project_max_percent)
+            / 100)
+            .max(1)
+    }
+
+    /// Reads RUSTYBAR_SPOOL_DIR, RUSTYBAR_SPOOL_MAX_MB,
+    /// RUSTYBAR_INGEST_BATCH, RUSTYBAR_DEFAULT_RATE_LIMIT and
+    /// RUSTYBAR_SPOOL_PROJECT_MAX_PERCENT. An empty value is the same as no
+    /// value.
     pub fn from_lookup(get: impl Fn(&str) -> Option<String>) -> Result<Self, String> {
         let var = |name: &str| get(name).filter(|value| !value.is_empty());
         let mut settings =
@@ -131,14 +168,46 @@ impl Settings {
                 )
             })?;
         }
+        if let Some(value) = var("RUSTYBAR_DEFAULT_RATE_LIMIT") {
+            let limit: i64 = value.parse().ok().filter(|n| *n >= 0).ok_or_else(|| {
+                format!(
+                    "RUSTYBAR_DEFAULT_RATE_LIMIT is \"{value}\". Use the events of a project each minute, for example 1000. Use 0 for no default limit."
+                )
+            })?;
+            settings.default_rate_limit = (limit > 0).then_some(limit);
+        }
+        if let Some(value) = var("RUSTYBAR_SPOOL_PROJECT_MAX_PERCENT") {
+            settings.spool_project_max_percent = value
+                .parse()
+                .ok()
+                .filter(|n| (1..=100).contains(n))
+                .ok_or_else(|| {
+                    format!(
+                        "RUSTYBAR_SPOOL_PROJECT_MAX_PERCENT is \"{value}\". Use a number from 1 to 100, for example 50."
+                    )
+                })?;
+        }
         Ok(settings)
     }
+}
+
+/// Why `AppState::decode` did not run the work.
+#[derive(Debug, PartialEq, Eq)]
+pub enum DecodeError {
+    /// No decode slot was free in time. The handler answers 429.
+    Busy,
+    /// The blocking task stopped with a panic.
+    Failed,
 }
 
 struct Inner {
     db: Db,
     keys: KeyCache,
     limiter: RateLimiter,
+    failures: FailureLimiter,
+    default_rate_limit: Option<i64>,
+    decode_slots: Arc<Semaphore>,
+    decode_wait: Duration,
     spool: Spool,
     metrics: Metrics,
     clock: Arc<dyn Clock>,
@@ -169,19 +238,25 @@ pub async fn start(
     settings: &Settings,
     clock: Arc<dyn Clock>,
 ) -> Result<(AppState, Worker), StartError> {
-    let (spool, reader) =
-        Spool::open(&settings.spool_dir, settings.spool_max_bytes).map_err(|source| {
-            StartError::Spool {
-                path: settings.spool_dir.display().to_string(),
-                source,
-            }
-        })?;
+    let (spool, reader) = Spool::open(
+        &settings.spool_dir,
+        settings.spool_max_bytes,
+        settings.spool_project_max_bytes(),
+    )
+    .map_err(|source| StartError::Spool {
+        path: settings.spool_dir.display().to_string(),
+        source,
+    })?;
     let keys = KeyCache::load(db.clone()).await?;
     let state = AppState {
         inner: Arc::new(Inner {
             db,
             keys,
             limiter: RateLimiter::default(),
+            failures: FailureLimiter::default(),
+            default_rate_limit: settings.default_rate_limit,
+            decode_slots: Arc::new(Semaphore::new(settings.decode_slots)),
+            decode_wait: settings.decode_wait,
             spool,
             metrics: Metrics::default(),
             clock,
@@ -206,6 +281,41 @@ impl AppState {
 
     pub fn spool(&self) -> &Spool {
         &self.inner.spool
+    }
+
+    /// The limiter of the requests with a key that is not valid.
+    pub fn failures(&self) -> &FailureLimiter {
+        &self.inner.failures
+    }
+
+    /// The project limit for the rate limiter. When the key and the project
+    /// have no limit, it is the default of the ingest.
+    pub fn project_limit(&self, key_limit: Option<i64>, project_limit: Option<i64>) -> Option<i64> {
+        match (key_limit, project_limit) {
+            (None, None) => self.inner.default_rate_limit,
+            _ => project_limit,
+        }
+    }
+
+    /// Runs the CPU work of a request (the decompression and the parse) on
+    /// the blocking threads, so the HTTP threads stay free. A request waits
+    /// at most `decode_wait` for one of the decode slots.
+    pub async fn decode<T: Send + 'static>(
+        &self,
+        work: impl FnOnce() -> T + Send + 'static,
+    ) -> Result<T, DecodeError> {
+        let slots = Arc::clone(&self.inner.decode_slots);
+        let permit = tokio::time::timeout(self.inner.decode_wait, slots.acquire_owned())
+            .await
+            .map_err(|_| DecodeError::Busy)?
+            .map_err(|_| DecodeError::Busy)?;
+        tokio::task::spawn_blocking(move || {
+            let result = work();
+            drop(permit);
+            result
+        })
+        .await
+        .map_err(|_| DecodeError::Failed)
     }
 
     pub fn metrics(&self) -> &Metrics {
@@ -296,6 +406,10 @@ fn add_cors(headers: &mut HeaderMap) {
 /// fake the address, because a proxy appends the real address after the
 /// value that the client sent.
 pub fn client_ip(request: &Request) -> Option<String> {
+    client_addr(request).map(|ip| ip.to_string())
+}
+
+fn client_addr(request: &Request) -> Option<IpAddr> {
     let peer = request
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()
@@ -319,7 +433,7 @@ pub fn client_ip(request: &Request) -> Option<String> {
         .rev()
         .find(|ip| !ip.is_loopback())
         .or(chain.last())
-        .map(IpAddr::to_string)
+        .copied()
 }
 
 /// Reads RUSTYBAR_INGEST_ADDR. An empty value is the same as no value.
@@ -338,33 +452,37 @@ pub fn listen_addr(value: Option<String>) -> Result<SocketAddr, String> {
 /// Returns 200 when the database answers and 503 when it does not. Laravel
 /// reads this route for `/up`, and NGINX serves it as `/ingest/healthz`.
 /// `docs/ingest-health.md` describes the JSON.
-async fn healthz(State(state): State<AppState>) -> (StatusCode, Json<Value>) {
-    let driver = state.db().driver();
-    let ingest = state.metrics().report(&state.now(), state.spool());
-
-    match state.db().ping().await {
-        Ok(()) => (
-            StatusCode::OK,
-            Json(json!({
-                "status": "ok",
-                "version": VERSION,
-                "database": { "driver": driver, "status": "ok" },
-                "ingest": ingest,
-            })),
-        ),
+///
+/// Only a client on the loopback gets the full JSON: the app on
+/// 127.0.0.1:8081, with no proxy. Every other client, also a request
+/// through NGINX from another host, gets only `status`.
+async fn healthz(State(state): State<AppState>, request: Request) -> (StatusCode, Json<Value>) {
+    let local = client_addr(&request).is_none_or(|ip| ip.is_loopback());
+    let up = match state.db().ping().await {
+        Ok(()) => true,
         Err(error) => {
             tracing::warn!(%error, "The database did not answer the health check.");
-            (
-                StatusCode::SERVICE_UNAVAILABLE,
-                Json(json!({
-                    "status": "fail",
-                    "version": VERSION,
-                    "database": { "driver": driver, "status": "fail" },
-                    "ingest": ingest,
-                })),
-            )
+            false
         }
+    };
+    let (code, status) = if up {
+        (StatusCode::OK, "ok")
+    } else {
+        (StatusCode::SERVICE_UNAVAILABLE, "fail")
+    };
+    if !local {
+        return (code, Json(json!({ "status": status })));
     }
+    let ingest = state.metrics().report(&state.now(), state.spool());
+    (
+        code,
+        Json(json!({
+            "status": status,
+            "version": VERSION,
+            "database": { "driver": state.db().driver(), "status": status },
+            "ingest": ingest,
+        })),
+    )
 }
 
 async fn not_found() -> (StatusCode, Json<Value>) {
@@ -419,6 +537,49 @@ mod tests {
             client_ip(&request(None, Some("127.0.0.1:5000"))).as_deref(),
             Some("127.0.0.1")
         );
+    }
+
+    #[test]
+    fn the_abuse_settings_read_the_environment() {
+        let settings = Settings::from_lookup(|name| match name {
+            "RUSTYBAR_DEFAULT_RATE_LIMIT" => Some("250".into()),
+            "RUSTYBAR_SPOOL_PROJECT_MAX_PERCENT" => Some("30".into()),
+            _ => None,
+        })
+        .unwrap();
+        assert_eq!(settings.default_rate_limit, Some(250));
+        assert_eq!(settings.spool_project_max_percent, 30);
+
+        let defaults = Settings::from_lookup(|_| None).unwrap();
+        assert_eq!(defaults.default_rate_limit, Some(1000));
+        assert_eq!(defaults.spool_project_max_percent, 50);
+        assert!(defaults.decode_slots >= 2);
+
+        // 0 turns the default rate limit off.
+        let off = Settings::from_lookup(|name| {
+            (name == "RUSTYBAR_DEFAULT_RATE_LIMIT").then(|| "0".into())
+        })
+        .unwrap();
+        assert_eq!(off.default_rate_limit, None);
+
+        for value in ["x", "-1"] {
+            assert!(
+                Settings::from_lookup(
+                    |name| (name == "RUSTYBAR_DEFAULT_RATE_LIMIT").then(|| value.into())
+                )
+                .is_err(),
+                "{value}"
+            );
+        }
+        for value in ["0", "101", "x"] {
+            assert!(
+                Settings::from_lookup(
+                    |name| (name == "RUSTYBAR_SPOOL_PROJECT_MAX_PERCENT").then(|| value.into())
+                )
+                .is_err(),
+                "{value}"
+            );
+        }
     }
 
     #[test]

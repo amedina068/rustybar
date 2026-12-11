@@ -4,8 +4,13 @@
 //! An envelope is a JSON header line, then items. Each item is a JSON header
 //! line and a payload. When the item header has `length`, the payload is
 //! that number of bytes. Otherwise the payload ends at the next newline.
+//!
+//! An envelope has at most `MAX_ENVELOPE_ITEMS` items. The parser stops at
+//! the next item, so a body of many small items costs little.
 
 use serde_json::{Map, Value};
+
+use crate::limits::http::MAX_ENVELOPE_ITEMS;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Envelope<'a> {
@@ -37,6 +42,8 @@ pub enum EnvelopeError {
     ItemHeader,
     #[error("an item is shorter than its length")]
     ItemLength,
+    #[error("the envelope has more than {MAX_ENVELOPE_ITEMS} items")]
+    TooManyItems,
 }
 
 pub fn parse(bytes: &[u8]) -> Result<Envelope<'_>, EnvelopeError> {
@@ -49,6 +56,9 @@ pub fn parse(bytes: &[u8]) -> Result<Envelope<'_>, EnvelopeError> {
         rest = after;
         if line.iter().all(u8::is_ascii_whitespace) {
             continue;
+        }
+        if items.len() == MAX_ENVELOPE_ITEMS {
+            return Err(EnvelopeError::TooManyItems);
         }
         let item_header = json_object(line).ok_or(EnvelopeError::ItemHeader)?;
         let payload = match item_header.get("length").and_then(Value::as_u64) {
@@ -140,6 +150,24 @@ mod tests {
             parse(b"{}\n{\"type\":\"event\",\"length\":50}\n{}"),
             Err(EnvelopeError::ItemLength)
         );
+    }
+
+    #[test]
+    fn an_envelope_with_too_many_items_is_an_error() {
+        let max = crate::limits::http::MAX_ENVELOPE_ITEMS;
+        let items = |count: usize| {
+            let mut body = b"{}\n".to_vec();
+            for _ in 0..count {
+                body.extend_from_slice(b"{\"type\":\"session\"}\n{}\n");
+            }
+            body
+        };
+        assert_eq!(parse(&items(max)).unwrap().items.len(), max);
+        assert_eq!(parse(&items(max + 1)), Err(EnvelopeError::TooManyItems));
+        // A bomb of empty items stops at the limit. It does not make
+        // millions of items.
+        let bomb = b"{}\n".repeat(1_000_000);
+        assert_eq!(parse(&bomb), Err(EnvelopeError::TooManyItems));
     }
 
     #[test]

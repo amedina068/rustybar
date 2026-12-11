@@ -2,6 +2,13 @@
 //! limit is `rate_limit_per_minute` of `project_keys` and of `projects`.
 //! Null means no limit. A bucket holds at most one minute of events and
 //! fills at `limit / 60` events each second.
+//!
+//! When the key and the project have no limit, the handlers use the default
+//! of the ingest (`RUSTYBAR_DEFAULT_RATE_LIMIT`) for the project.
+//!
+//! `FailureLimiter` counts the requests with a key that is not valid, for
+//! each client IP address. Over its limit, an address gets 429 before the
+//! ingest reads or decodes more of its requests.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -105,15 +112,92 @@ fn refill(
     limit: i64,
     now: DateTime<Utc>,
 ) -> &mut Bucket {
-    let capacity = limit as f64;
     let bucket = buckets.entry((scope, id)).or_insert(Bucket {
-        tokens: capacity,
+        tokens: limit as f64,
         updated: now,
     });
-    let elapsed = (now - bucket.updated).num_milliseconds().max(0) as f64 / 1000.0;
-    bucket.tokens = (bucket.tokens + elapsed * capacity / 60.0).min(capacity);
-    bucket.updated = now;
+    bucket.refill(limit as f64, now);
     bucket
+}
+
+impl Bucket {
+    fn refill(&mut self, capacity: f64, now: DateTime<Utc>) {
+        let elapsed = (now - self.updated).num_milliseconds().max(0) as f64 / 1000.0;
+        self.tokens = (self.tokens + elapsed * capacity / 60.0).min(capacity);
+        self.updated = now;
+    }
+}
+
+/// The invalid-key requests that one client IP address can send each
+/// minute.
+pub const FAILURES_PER_MINUTE: i64 = 60;
+/// The most addresses that the failure limiter keeps. Over this number, it
+/// removes the addresses that have a full bucket.
+const MAX_ADDRESSES: usize = 10_000;
+
+/// A token bucket for each client IP address. Each request with a key that
+/// is not valid takes one token.
+pub struct FailureLimiter {
+    per_minute: i64,
+    buckets: Mutex<HashMap<String, Bucket>>,
+}
+
+impl Default for FailureLimiter {
+    fn default() -> Self {
+        Self::new(FAILURES_PER_MINUTE)
+    }
+}
+
+impl FailureLimiter {
+    pub fn new(per_minute: i64) -> Self {
+        Self {
+            per_minute,
+            buckets: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn capacity(&self) -> f64 {
+        self.per_minute as f64
+    }
+
+    fn retry_after(&self, tokens: f64) -> u64 {
+        ((1.0 - tokens) * 60.0 / self.capacity()).ceil().max(1.0) as u64
+    }
+
+    /// Returns the seconds to wait when the address has no token. It takes
+    /// no token.
+    pub fn blocked(&self, address: &str, now: DateTime<Utc>) -> Option<u64> {
+        let mut buckets = self.buckets.lock().unwrap_or_else(|p| p.into_inner());
+        let bucket = buckets.get_mut(address)?;
+        bucket.refill(self.capacity(), now);
+        (bucket.tokens < 1.0).then(|| self.retry_after(bucket.tokens))
+    }
+
+    /// Takes one token for a request with a key that is not valid. When
+    /// the address has no token, it returns the seconds to wait.
+    pub fn fail(&self, address: &str, now: DateTime<Utc>) -> Result<(), u64> {
+        let capacity = self.capacity();
+        let mut buckets = self.buckets.lock().unwrap_or_else(|p| p.into_inner());
+        if buckets.len() >= MAX_ADDRESSES && !buckets.contains_key(address) {
+            buckets.retain(|_, bucket| {
+                bucket.refill(capacity, now);
+                bucket.tokens < capacity
+            });
+            if buckets.len() >= MAX_ADDRESSES {
+                buckets.clear();
+            }
+        }
+        let bucket = buckets.entry(address.to_string()).or_insert(Bucket {
+            tokens: capacity,
+            updated: now,
+        });
+        bucket.refill(capacity, now);
+        if bucket.tokens < 1.0 {
+            return Err(self.retry_after(bucket.tokens));
+        }
+        bucket.tokens -= 1.0;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -163,6 +247,36 @@ mod tests {
         let limited = limiter.check((3, None), (9, Some(2)), 1, t0()).unwrap_err();
         assert_eq!(limited.scope, Scope::Project);
         assert_eq!(limited.retry_after, 30);
+    }
+
+    #[test]
+    fn an_address_gets_60_failures_each_minute() {
+        let limiter = FailureLimiter::default();
+        assert_eq!(limiter.blocked("203.0.113.7", t0()), None);
+        for _ in 0..60 {
+            limiter.fail("203.0.113.7", t0()).unwrap();
+        }
+        assert_eq!(limiter.blocked("203.0.113.7", t0()), Some(1));
+        assert_eq!(limiter.fail("203.0.113.7", t0()), Err(1));
+        assert_eq!(limiter.blocked("203.0.113.8", t0()), None);
+        // One second later the address has one token.
+        let later = t0() + Duration::seconds(1);
+        assert_eq!(limiter.blocked("203.0.113.7", later), None);
+        limiter.fail("203.0.113.7", later).unwrap();
+        assert!(limiter.fail("203.0.113.7", later).is_err());
+    }
+
+    #[test]
+    fn the_failure_limiter_forgets_idle_addresses() {
+        let limiter = FailureLimiter::default();
+        for index in 0..MAX_ADDRESSES {
+            limiter
+                .fail(&format!("10.0.{}.{}", index / 256, index % 256), t0())
+                .unwrap();
+        }
+        let later = t0() + Duration::seconds(60);
+        limiter.fail("203.0.113.7", later).unwrap();
+        assert_eq!(limiter.buckets.lock().unwrap().len(), 1);
     }
 
     #[test]

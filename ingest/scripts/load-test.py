@@ -86,6 +86,8 @@ def start():
         env = ["-e", "DB_CONNECTION=pgsql", "-e", f"DB_HOST={PG}", "-e", "DB_PORT=5432",
                "-e", "DB_DATABASE=rustybar", "-e", "DB_USERNAME=postgres",
                "-e", "DB_PASSWORD=load"]
+    # One project sends all the load, so the default rate limit is off.
+    env += ["-e", "RUSTYBAR_DEFAULT_RATE_LIMIT=0"]
     sh("docker", "run", "-d", "--name", APP, "--network", NET, "--cpus", "2",
        "--memory", "1g", "-v", f"{APP}:/data", *env, IMAGE)
     for _ in range(300):

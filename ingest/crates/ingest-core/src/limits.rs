@@ -28,15 +28,26 @@ pub const MAX_DEPTH: usize = 5;
 /// The maximum length of a string in a free-form value.
 pub const MAX_FREE_STRING_CHARS: usize = 1024;
 
-/// The HTTP limits of the ingest routes. The plan (section 2) gives them.
-/// A larger request gets `413`.
+/// The HTTP limits of the ingest routes. A larger request gets `413`.
+///
+/// The ingest checks the key before it decodes the body. It decodes the
+/// body only for a valid key, or to read the envelope header when the key
+/// is only in the DSN of that header.
 pub mod http {
-    /// The maximum body of a request before decompression. NGINX has the
-    /// same outer limit (`client_max_body_size 50m`).
-    pub const MAX_COMPRESSED_BYTES: usize = 50 * 1024 * 1024;
-    /// The maximum Sentry envelope after decompression.
-    pub const MAX_ENVELOPE_BYTES: usize = 200 * 1024 * 1024;
-    /// The maximum body of `/store/` and of the Rollbar route after
-    /// decompression. One event is at most `MAX_EVENT_BYTES`.
+    /// The outer limit of a request body. NGINX has the same limit
+    /// (`client_max_body_size 50m`). Before an early answer, the ingest
+    /// reads and discards the body up to this size, so that NGINX does not
+    /// answer 502.
+    pub const MAX_BODY_BYTES: usize = 50 * 1024 * 1024;
+    /// The maximum Sentry envelope, before and after decompression.
+    /// Attachments are dropped in v0.1, so a larger envelope has no use.
+    pub const MAX_ENVELOPE_BYTES: usize = 20 * 1024 * 1024;
+    /// The maximum items in one envelope.
+    pub const MAX_ENVELOPE_ITEMS: usize = 100;
+    /// The maximum envelope header (the first line). The ingest decodes
+    /// only this line to find the key in the DSN.
+    pub const MAX_ENVELOPE_HEADER_BYTES: usize = 64 * 1024;
+    /// The maximum body of `/store/` and of the Rollbar route, before and
+    /// after decompression. One event is at most `MAX_EVENT_BYTES`.
     pub const MAX_EVENT_BODY_BYTES: usize = super::MAX_EVENT_BYTES;
 }
