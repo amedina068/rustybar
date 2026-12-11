@@ -21,7 +21,8 @@ class DashboardTest extends TestCase
         $user = User::factory()->create();
         $this->actingAs($user);
 
-        $response = $this->get(route('dashboard'));
-        $response->assertOk();
+        // The dashboard is the project list of the organization.
+        $this->get(route('dashboard'))->assertRedirect('/projects');
+        $this->get('/projects')->assertOk();
     }
 }

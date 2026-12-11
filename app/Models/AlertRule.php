@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Enums\Level;
 use App\Enums\SignalKind;
 use Database\Factories\AlertRuleFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
@@ -23,13 +24,14 @@ use Illuminate\Support\Carbon;
  * @property int|null $threshold_count
  * @property int|null $threshold_window_minutes
  * @property string|null $environment
+ * @property Level|null $min_level
  * @property int $cooldown_minutes
  * @property bool $is_active
  * @property Carbon|null $last_fired_at
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
  */
-#[Fillable(['project_id', 'name', 'trigger', 'threshold_count', 'threshold_window_minutes', 'environment', 'cooldown_minutes', 'is_active'])]
+#[Fillable(['project_id', 'name', 'trigger', 'threshold_count', 'threshold_window_minutes', 'environment', 'min_level', 'cooldown_minutes', 'is_active'])]
 class AlertRule extends Model
 {
     /** @use HasFactory<AlertRuleFactory> */
@@ -42,6 +44,7 @@ class AlertRule extends Model
     {
         return [
             'trigger' => SignalKind::class,
+            'min_level' => Level::class,
             'threshold_count' => 'integer',
             'threshold_window_minutes' => 'integer',
             'cooldown_minutes' => 'integer',
