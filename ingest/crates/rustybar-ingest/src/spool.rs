@@ -17,12 +17,18 @@
 //! stop, and the database drops it as a duplicate (`events` is unique on
 //! `project_id` and `event_id`). So no event is lost and no event is written
 //! two times.
+//!
+//! Each project has a share of the spool (`project_max_bytes`). The spool
+//! counts the bytes of the records of each project that the worker did not
+//! acknowledge. A project at or over its share gets `ProjectFull`, and the
+//! other projects can still write.
 
+use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Weak, mpsc};
+use std::sync::{Arc, Mutex, Weak, mpsc};
 
 use tokio::sync::{oneshot, watch};
 
@@ -52,6 +58,10 @@ struct Request {
 struct Inner {
     dir: PathBuf,
     max_bytes: u64,
+    project_max_bytes: u64,
+    /// The bytes of the records of each project that the worker did not
+    /// acknowledge, with the record headers.
+    projects: Mutex<HashMap<i64, u64>>,
     /// The bytes of all the segment files.
     size: AtomicU64,
     /// The records on the disk that the worker did not acknowledge.
@@ -69,6 +79,8 @@ pub struct Spool {
 pub enum SpoolError {
     #[error("the spool is full")]
     Full,
+    #[error("the project has its full share of the spool")]
+    ProjectFull,
     #[error("the spool write failed: {0}")]
     Io(#[from] io::Error),
     #[error("the spool writer stopped")]
@@ -97,6 +109,32 @@ fn segment_ids(dir: &Path) -> io::Result<Vec<u64>> {
 
 fn sync_dir(dir: &Path) -> io::Result<()> {
     File::open(dir)?.sync_all()
+}
+
+/// The bytes of one record in a segment file.
+fn frame_size(bytes: &[u8]) -> u64 {
+    (HEADER_BYTES + bytes.len()) as u64
+}
+
+/// The project id in the meta line of a record (`worker::Meta`).
+fn record_project(bytes: &[u8]) -> Option<i64> {
+    #[derive(serde::Deserialize)]
+    struct ProjectId {
+        project_id: i64,
+    }
+    let line = bytes.split(|b| *b == b'\n').next()?;
+    serde_json::from_slice::<ProjectId>(line)
+        .ok()
+        .map(|meta| meta.project_id)
+}
+
+fn subtract(projects: &mut HashMap<i64, u64>, project: i64, bytes: u64) {
+    if let Some(used) = projects.get_mut(&project) {
+        *used = used.saturating_sub(bytes);
+        if *used == 0 {
+            projects.remove(&project);
+        }
+    }
 }
 
 /// Encodes one record.
@@ -131,8 +169,13 @@ fn parse_frames(buffer: &[u8], start: u64) -> Vec<(u64, Vec<u8>)> {
 
 impl Spool {
     /// Opens the spool in `dir` and starts the writer thread. It returns the
-    /// spool and the reader for the worker.
-    pub fn open(dir: impl Into<PathBuf>, max_bytes: u64) -> io::Result<(Spool, Reader)> {
+    /// spool and the reader for the worker. `project_max_bytes` is the share
+    /// of one project.
+    pub fn open(
+        dir: impl Into<PathBuf>,
+        max_bytes: u64,
+        project_max_bytes: u64,
+    ) -> io::Result<(Spool, Reader)> {
         let dir = dir.into();
         fs::create_dir_all(&dir)?;
         let existing = segment_ids(&dir)?;
@@ -147,7 +190,7 @@ impl Spool {
                 segment: existing.first().copied().unwrap_or(1),
                 offset: 0,
             });
-        let pending = count_records(&dir, &existing, start)?;
+        let (pending, projects) = count_records(&dir, &existing, start)?;
 
         // The writer never appends to an old file, because its end can hold
         // a partial record.
@@ -166,6 +209,8 @@ impl Spool {
         let inner = Arc::new(Inner {
             dir: dir.clone(),
             max_bytes,
+            project_max_bytes,
+            projects: Mutex::new(projects),
             size: AtomicU64::new(size),
             pending: AtomicU64::new(pending),
             sender,
@@ -196,6 +241,7 @@ impl Spool {
             acked: start,
             finished: Vec::new(),
             last_read: (start, false),
+            in_flight: Vec::new(),
         };
         Ok((spool, reader))
     }
@@ -223,11 +269,43 @@ impl Spool {
         self.inner.pending.load(Ordering::Relaxed)
     }
 
-    /// Writes the records and waits for the `fsync`.
-    pub async fn append(&self, records: Vec<Vec<u8>>) -> Result<(), SpoolError> {
+    /// The bytes of the records of a project that the worker did not
+    /// acknowledge.
+    pub fn project_bytes(&self, project: i64) -> u64 {
+        self.projects().get(&project).copied().unwrap_or(0)
+    }
+
+    fn projects(&self) -> std::sync::MutexGuard<'_, HashMap<i64, u64>> {
+        self.inner
+            .projects
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Writes the records of one project and waits for the `fsync`.
+    pub async fn append(&self, project: i64, records: Vec<Vec<u8>>) -> Result<(), SpoolError> {
         if self.is_full() {
             return Err(SpoolError::Full);
         }
+        let bytes: u64 = records.iter().map(|record| frame_size(record)).sum();
+        {
+            // As for the full spool, the check comes before the write. So
+            // one request can go a little over the share.
+            let mut projects = self.projects();
+            let used = projects.entry(project).or_insert(0);
+            if *used >= self.inner.project_max_bytes {
+                return Err(SpoolError::ProjectFull);
+            }
+            *used += bytes;
+        }
+        let result = self.send(records).await;
+        if result.is_err() {
+            subtract(&mut self.projects(), project, bytes);
+        }
+        result
+    }
+
+    async fn send(&self, records: Vec<Vec<u8>>) -> Result<(), SpoolError> {
         let mut waits = Vec::with_capacity(records.len());
         for bytes in records {
             let (done, wait) = oneshot::channel();
@@ -342,8 +420,10 @@ fn read_cursor(dir: &Path) -> Option<Position> {
     })
 }
 
-fn count_records(dir: &Path, ids: &[u64], start: Position) -> io::Result<u64> {
+/// The records after `start`, and their bytes for each project.
+fn count_records(dir: &Path, ids: &[u64], start: Position) -> io::Result<(u64, HashMap<i64, u64>)> {
     let mut count = 0;
+    let mut projects = HashMap::new();
     for id in ids.iter().filter(|id| **id >= start.segment) {
         let bytes = fs::read(segment_path(dir, *id))?;
         let from = if *id == start.segment {
@@ -351,9 +431,14 @@ fn count_records(dir: &Path, ids: &[u64], start: Position) -> io::Result<u64> {
         } else {
             0
         };
-        count += parse_frames(&bytes[from..], 0).len() as u64;
+        for (_, record) in parse_frames(&bytes[from..], 0) {
+            count += 1;
+            if let Some(project) = record_project(&record) {
+                *projects.entry(project).or_insert(0) += frame_size(&record);
+            }
+        }
     }
-    Ok(count)
+    Ok((count, projects))
 }
 
 /// One record that the reader returns.
@@ -378,6 +463,9 @@ pub struct Reader {
     finished: Vec<Position>,
     /// The position and the skip flag at the start of the last read.
     last_read: (Position, bool),
+    /// The records that the reader returned and the worker did not
+    /// acknowledge: the end of each record, its project, and its bytes.
+    in_flight: Vec<(Position, i64, u64)>,
 }
 
 impl Reader {
@@ -427,6 +515,10 @@ impl Reader {
                         break;
                     }
                     self.position.offset = frame_end;
+                    if let Some(project) = record_project(&bytes) {
+                        self.in_flight
+                            .push((self.position, project, frame_size(&bytes)));
+                    }
                     records.push(Record {
                         end: self.position,
                         bytes,
@@ -466,6 +558,7 @@ impl Reader {
         self.position = position;
         self.skip_rest = skip_rest;
         self.finished.retain(|done| done.segment < position.segment);
+        self.in_flight.retain(|(end, _, _)| *end <= position);
     }
 
     /// Waits until the writer commits new records, or until the timeout.
@@ -478,6 +571,18 @@ impl Reader {
     /// deleted.
     pub fn ack(&mut self, end: Position, count: u64) -> io::Result<()> {
         self.acked = self.acked.max(end);
+        let acked = self.acked;
+        {
+            let mut projects = self.spool.projects();
+            self.in_flight.retain(|(record_end, project, bytes)| {
+                if *record_end <= acked {
+                    subtract(&mut projects, *project, *bytes);
+                    false
+                } else {
+                    true
+                }
+            });
+        }
         let inner = Arc::clone(&self.spool.inner);
         let _ = inner
             .pending
@@ -536,10 +641,10 @@ mod tests {
     #[tokio::test]
     async fn records_come_back_in_order_and_files_go_away() {
         let dir = tempfile::tempdir().unwrap();
-        let (spool, mut reader) = Spool::open(dir.path(), 1 << 30).unwrap();
+        let (spool, mut reader) = Spool::open(dir.path(), 1 << 30, 1 << 30).unwrap();
 
         spool
-            .append(vec![b"one".to_vec(), b"two".to_vec()])
+            .append(1, vec![b"one".to_vec(), b"two".to_vec()])
             .await
             .unwrap();
         assert_eq!(spool.pending(), 2);
@@ -552,9 +657,9 @@ mod tests {
     async fn a_restart_reads_the_records_that_were_not_acknowledged() {
         let dir = tempfile::tempdir().unwrap();
         {
-            let (spool, mut reader) = Spool::open(dir.path(), 1 << 30).unwrap();
+            let (spool, mut reader) = Spool::open(dir.path(), 1 << 30, 1 << 30).unwrap();
             spool
-                .append(vec![b"a".to_vec(), b"b".to_vec(), b"c".to_vec()])
+                .append(1, vec![b"a".to_vec(), b"b".to_vec(), b"c".to_vec()])
                 .await
                 .unwrap();
             // The worker reads and acknowledges one record, then the
@@ -563,12 +668,12 @@ mod tests {
             reader.ack(first[0].end, 1).unwrap();
         }
 
-        let (spool, mut reader) = Spool::open(dir.path(), 1 << 30).unwrap();
+        let (spool, mut reader) = Spool::open(dir.path(), 1 << 30, 1 << 30).unwrap();
         assert_eq!(spool.pending(), 2);
         assert_eq!(records(&mut reader), vec![b"b".to_vec(), b"c".to_vec()]);
 
         // New records go to a new segment. The old segment is deleted.
-        spool.append(vec![b"d".to_vec()]).await.unwrap();
+        spool.append(1, vec![b"d".to_vec()]).await.unwrap();
         assert_eq!(records(&mut reader), vec![b"d".to_vec()]);
         assert_eq!(segment_ids(dir.path()).unwrap().len(), 1);
     }
@@ -577,8 +682,8 @@ mod tests {
     async fn a_partial_record_at_the_end_of_a_file_is_skipped() {
         let dir = tempfile::tempdir().unwrap();
         {
-            let (spool, _reader) = Spool::open(dir.path(), 1 << 30).unwrap();
-            spool.append(vec![b"whole".to_vec()]).await.unwrap();
+            let (spool, _reader) = Spool::open(dir.path(), 1 << 30, 1 << 30).unwrap();
+            spool.append(1, vec![b"whole".to_vec()]).await.unwrap();
         }
         // A crash during a write leaves half of a record.
         let path = segment_path(dir.path(), 1);
@@ -586,9 +691,9 @@ mod tests {
         file.write_all(&[200, 0, 0, 0, 1, 2]).unwrap();
         drop(file);
 
-        let (spool, mut reader) = Spool::open(dir.path(), 1 << 30).unwrap();
+        let (spool, mut reader) = Spool::open(dir.path(), 1 << 30, 1 << 30).unwrap();
         assert_eq!(records(&mut reader), vec![b"whole".to_vec()]);
-        spool.append(vec![b"next".to_vec()]).await.unwrap();
+        spool.append(1, vec![b"next".to_vec()]).await.unwrap();
         assert_eq!(records(&mut reader), vec![b"next".to_vec()]);
         assert!(!path.exists(), "the old segment is deleted");
     }
@@ -596,9 +701,9 @@ mod tests {
     #[tokio::test]
     async fn rewind_returns_the_same_records() {
         let dir = tempfile::tempdir().unwrap();
-        let (spool, mut reader) = Spool::open(dir.path(), 1 << 30).unwrap();
+        let (spool, mut reader) = Spool::open(dir.path(), 1 << 30, 1 << 30).unwrap();
         spool
-            .append(vec![b"x".to_vec(), b"y".to_vec()])
+            .append(1, vec![b"x".to_vec(), b"y".to_vec()])
             .await
             .unwrap();
         assert_eq!(reader.read(10).unwrap().len(), 2);
@@ -606,14 +711,52 @@ mod tests {
         assert_eq!(records(&mut reader), vec![b"x".to_vec(), b"y".to_vec()]);
     }
 
+    fn project_record(project: i64) -> Vec<u8> {
+        format!("{{\"project_id\":{project}}}\n{}", "x".repeat(100)).into_bytes()
+    }
+
+    #[tokio::test]
+    async fn each_project_has_a_share_of_the_spool() {
+        let dir = tempfile::tempdir().unwrap();
+        let frame = (project_record(7).len() + HEADER_BYTES) as u64;
+        {
+            let (spool, mut reader) = Spool::open(dir.path(), 1000, 3 * frame).unwrap();
+            spool.append(7, vec![project_record(7); 3]).await.unwrap();
+            assert_eq!(spool.project_bytes(7), 3 * frame);
+            assert!(matches!(
+                spool.append(7, vec![project_record(7)]).await,
+                Err(SpoolError::ProjectFull)
+            ));
+            // Another project has its own share.
+            spool.append(8, vec![project_record(8)]).await.unwrap();
+
+            // The ack of the worker gives the share back.
+            let read = reader.read(1).unwrap();
+            reader.ack(read[0].end, 1).unwrap();
+            assert_eq!(spool.project_bytes(7), 2 * frame);
+        }
+
+        // A restart counts the records that the worker did not acknowledge.
+        let (spool, mut reader) = Spool::open(dir.path(), 1000, 3 * frame).unwrap();
+        assert_eq!(spool.project_bytes(7), 2 * frame);
+        assert_eq!(spool.project_bytes(8), frame);
+        let read = reader.read(10).unwrap();
+        reader.rewind();
+        let again = reader.read(10).unwrap();
+        assert_eq!(read.len(), again.len());
+        reader.ack(again[2].end, 3).unwrap();
+        assert_eq!(spool.project_bytes(7), 0);
+        assert_eq!(spool.project_bytes(8), 0);
+    }
+
     #[tokio::test]
     async fn a_full_spool_refuses_records() {
         let dir = tempfile::tempdir().unwrap();
-        let (spool, _reader) = Spool::open(dir.path(), 10).unwrap();
-        spool.append(vec![vec![0; 20]]).await.unwrap();
+        let (spool, _reader) = Spool::open(dir.path(), 10, 1 << 30).unwrap();
+        spool.append(1, vec![vec![0; 20]]).await.unwrap();
         assert!(spool.is_full());
         assert!(matches!(
-            spool.append(vec![b"x".to_vec()]).await,
+            spool.append(1, vec![b"x".to_vec()]).await,
             Err(SpoolError::Full)
         ));
     }

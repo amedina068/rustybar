@@ -9,14 +9,19 @@
 //!   payload is a named field. The browser SDKs use these types to avoid a
 //!   CORS preflight, and then they send the payload as the full body. So
 //!   when the body starts with `{`, the body is the payload.
+//! - The handlers read the body before they answer, also for an early
+//!   answer (`drain`). They decode the body only after the key check, and
+//!   on the blocking threads (`AppState::decode`).
 
-use std::io::{self, Read};
+use std::io::{self, BufRead, BufReader, Read};
 
 use axum::body::Body;
 use axum::http::HeaderMap;
 use axum::http::header::{CONTENT_ENCODING, CONTENT_TYPE};
 use bytes::Bytes;
 use flate2::read::{DeflateDecoder, MultiGzDecoder, ZlibDecoder};
+use futures_util::StreamExt;
+use ingest_core::limits::http::MAX_BODY_BYTES;
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum BodyError {
@@ -28,58 +33,172 @@ pub enum BodyError {
     Decode(String),
     #[error("the request body cannot be read")]
     Read,
+    #[error("the envelope header is longer than {0} bytes")]
+    LongHeader(usize),
 }
 
-/// Reads the body with a limit on the bytes before decompression.
+/// Reads the body with a limit on the bytes before decompression. When the
+/// body is larger than `limit`, it reads and discards the rest (`drain`),
+/// and then returns `TooLarge`.
 pub async fn read(body: Body, limit: usize) -> Result<Bytes, BodyError> {
-    match axum::body::to_bytes(body, limit).await {
-        Ok(bytes) => Ok(bytes),
-        Err(error) => {
-            let mut source: Option<&(dyn std::error::Error + 'static)> = Some(&error);
-            while let Some(current) = source {
-                if current.is::<http_body_util::LengthLimitError>() {
-                    return Err(BodyError::TooLarge);
-                }
-                source = current.source();
-            }
-            Err(BodyError::Read)
+    let mut stream = body.into_data_stream();
+    let mut chunks: Vec<Bytes> = Vec::new();
+    let mut total = 0;
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|_| BodyError::Read)?;
+        total += chunk.len();
+        if total > limit {
+            drop(chunks);
+            discard(&mut stream, total).await;
+            return Err(BodyError::TooLarge);
         }
+        chunks.push(chunk);
+    }
+    Ok(match chunks.len() {
+        0 => Bytes::new(),
+        1 => chunks.pop().expect("one chunk"),
+        _ => Bytes::from(chunks.concat()),
+    })
+}
+
+/// Reads the body to the end and keeps nothing. It returns the number of
+/// bytes. NGINX streams the body to the ingest, and it answers 502 when the
+/// ingest answers before it reads the body. So each early answer drains the
+/// body first. It stops after `MAX_BODY_BYTES`, the limit of NGINX.
+pub async fn drain(body: Body) -> usize {
+    discard(&mut body.into_data_stream(), 0).await
+}
+
+async fn discard(stream: &mut axum::body::BodyDataStream, mut total: usize) -> usize {
+    while total <= MAX_BODY_BYTES {
+        match stream.next().await {
+            Some(Ok(chunk)) => total += chunk.len(),
+            _ => break,
+        }
+    }
+    total
+}
+
+/// The content codings of the request, from the last to the first. An
+/// empty list means no decompression.
+fn codings(headers: &HeaderMap) -> Vec<String> {
+    headers
+        .get(CONTENT_ENCODING)
+        .and_then(|value| value.to_str().ok())
+        .map(|value| {
+            value
+                .split(',')
+                .rev()
+                .map(|coding| coding.trim().to_ascii_lowercase())
+                .filter(|coding| !coding.is_empty() && coding != "identity")
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// True when the two bytes are a zlib header (RFC 1950).
+fn is_zlib(head: &[u8]) -> bool {
+    match head {
+        [cmf, flg, ..] => {
+            cmf & 0x0f == 8 && cmf >> 4 <= 7 && (u16::from(*cmf) << 8 | u16::from(*flg)) % 31 == 0
+        }
+        _ => false,
     }
 }
 
-/// Decodes the `Content-Encoding` of the request. The result is at most
-/// `limit` bytes.
-pub fn decode(headers: &HeaderMap, body: Bytes, limit: usize) -> Result<Bytes, BodyError> {
-    let Some(encoding) = headers
-        .get(CONTENT_ENCODING)
-        .and_then(|value| value.to_str().ok())
-    else {
-        return check_size(body, limit);
-    };
-    let mut data = body;
-    for coding in encoding.split(',').rev() {
-        let coding = coding.trim().to_ascii_lowercase();
-        data = match coding.as_str() {
-            "" | "identity" => data,
-            "gzip" | "x-gzip" => read_limited(MultiGzDecoder::new(&data[..]), limit)?,
-            "deflate" => match read_limited(ZlibDecoder::new(&data[..]), limit) {
+fn decode_error(error: impl ToString) -> BodyError {
+    BodyError::Decode(error.to_string())
+}
+
+/// A reader that decompresses the body as a stream. It decodes only the
+/// bytes that the caller reads.
+fn decoder<'a>(codings: &[String], body: &'a [u8]) -> Result<Box<dyn Read + 'a>, BodyError> {
+    let mut reader: Box<dyn Read + 'a> = Box::new(body);
+    for coding in codings {
+        reader = match coding.as_str() {
+            "gzip" | "x-gzip" => Box::new(MultiGzDecoder::new(reader)),
+            "deflate" => {
                 // Some clients send raw deflate with no zlib header.
-                Err(BodyError::Decode(_)) => read_limited(DeflateDecoder::new(&data[..]), limit)?,
-                other => other?,
-            },
-            "br" => read_limited(
-                brotli_decompressor::Decompressor::new(&data[..], 4096),
-                limit,
-            )?,
+                let mut buffered = BufReader::new(reader);
+                if is_zlib(buffered.fill_buf().map_err(decode_error)?) {
+                    Box::new(ZlibDecoder::new(buffered))
+                } else {
+                    Box::new(DeflateDecoder::new(buffered))
+                }
+            }
+            "br" => Box::new(brotli_decompressor::Decompressor::new(reader, 4096)),
             "zstd" => {
-                let decoder = ruzstd::decoding::StreamingDecoder::new(&data[..])
-                    .map_err(|error| BodyError::Decode(error.to_string()))?;
-                read_limited(decoder, limit)?
+                Box::new(ruzstd::decoding::StreamingDecoder::new(reader).map_err(decode_error)?)
             }
             other => return Err(BodyError::UnsupportedEncoding(other.to_string())),
         };
     }
-    check_size(data, limit)
+    Ok(reader)
+}
+
+/// Decodes the `Content-Encoding` of the request. The result is at most
+/// `limit` bytes. `decoded` gets the bytes that the decompression made.
+pub fn decode(
+    headers: &HeaderMap,
+    body: Bytes,
+    limit: usize,
+    decoded: &mut u64,
+) -> Result<Bytes, BodyError> {
+    let codings = codings(headers);
+    if codings.is_empty() {
+        return check_size(body, limit);
+    }
+    let mut output = Vec::new();
+    let result = decoder(&codings, &body)?
+        .take(limit as u64 + 1)
+        .read_to_end(&mut output);
+    *decoded += output.len() as u64;
+    result.map_err(decode_error)?;
+    check_size(Bytes::from(output), limit)
+}
+
+/// Decodes only the first line of the body: the envelope header. It reads
+/// at most `limit` bytes. The line has no newline. `decoded` gets the bytes
+/// that the decompression made.
+pub fn first_line(
+    headers: &HeaderMap,
+    body: &[u8],
+    limit: usize,
+    decoded: &mut u64,
+) -> Result<Vec<u8>, BodyError> {
+    let codings = codings(headers);
+    let mut reader = decoder(&codings, body)?;
+    let mut line = Vec::new();
+    let mut chunk = [0u8; 4096];
+    loop {
+        let room = (limit + 1 - line.len()).min(chunk.len());
+        let count = match reader.read(&mut chunk[..room]) {
+            Ok(count) => count,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(decode_error(error)),
+        };
+        if !codings.is_empty() {
+            *decoded += count as u64;
+        }
+        if count == 0 {
+            break;
+        }
+        if let Some(newline) = chunk[..count].iter().position(|b| *b == b'\n') {
+            line.extend_from_slice(&chunk[..newline]);
+            break;
+        }
+        line.extend_from_slice(&chunk[..count]);
+        if line.len() > limit {
+            return Err(BodyError::LongHeader(limit));
+        }
+    }
+    if line.len() > limit {
+        return Err(BodyError::LongHeader(limit));
+    }
+    if line.last() == Some(&b'\r') {
+        line.pop();
+    }
+    Ok(line)
 }
 
 fn check_size(data: Bytes, limit: usize) -> Result<Bytes, BodyError> {
@@ -88,18 +207,6 @@ fn check_size(data: Bytes, limit: usize) -> Result<Bytes, BodyError> {
     } else {
         Ok(data)
     }
-}
-
-fn read_limited(reader: impl Read, limit: usize) -> Result<Bytes, BodyError> {
-    let mut output = Vec::new();
-    reader
-        .take(limit as u64 + 1)
-        .read_to_end(&mut output)
-        .map_err(|error: io::Error| BodyError::Decode(error.to_string()))?;
-    if output.len() > limit {
-        return Err(BodyError::TooLarge);
-    }
-    Ok(Bytes::from(output))
 }
 
 /// The media type of the request, in lowercase, with no parameters.
@@ -191,6 +298,10 @@ mod tests {
     use axum::http::HeaderValue;
     use std::io::Write;
 
+    fn decode(headers: &HeaderMap, body: Bytes, limit: usize) -> Result<Bytes, BodyError> {
+        super::decode(headers, body, limit, &mut 0)
+    }
+
     fn headers(encoding: &str) -> HeaderMap {
         let mut headers = HeaderMap::new();
         headers.insert(CONTENT_ENCODING, HeaderValue::from_str(encoding).unwrap());
@@ -230,6 +341,62 @@ mod tests {
             decode(&headers("gzip"), gzip.into(), 1000),
             Err(BodyError::TooLarge)
         );
+    }
+
+    #[test]
+    fn two_codings_decode_from_the_last_to_the_first() {
+        let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        gzip.write_all(b"hello").unwrap();
+        let mut zlib = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+        zlib.write_all(&gzip.finish().unwrap()).unwrap();
+        let mut decoded = 0;
+        assert_eq!(
+            super::decode(
+                &headers("gzip, deflate"),
+                zlib.finish().unwrap().into(),
+                100,
+                &mut decoded
+            )
+            .unwrap(),
+            "hello"
+        );
+        assert!(decoded > 0);
+    }
+
+    #[test]
+    fn the_first_line_decodes_only_the_envelope_header() {
+        let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        gzip.write_all(b"{\"dsn\":\"x\"}\r\n").unwrap();
+        gzip.write_all(&vec![b'{'; 1_000_000]).unwrap();
+        let body = gzip.finish().unwrap();
+        let mut decoded = 0;
+        assert_eq!(
+            first_line(&headers("gzip"), &body, 1024, &mut decoded).unwrap(),
+            b"{\"dsn\":\"x\"}"
+        );
+        assert!(decoded <= 4096, "{decoded}");
+
+        // A header with no newline is the whole body.
+        assert_eq!(
+            first_line(&HeaderMap::new(), b"{}", 1024, &mut 0).unwrap(),
+            b"{}"
+        );
+        assert_eq!(
+            first_line(&HeaderMap::new(), &[b'x'; 2000], 1024, &mut 0),
+            Err(BodyError::LongHeader(1024))
+        );
+    }
+
+    #[tokio::test]
+    async fn read_drains_a_body_over_the_limit() {
+        let chunks = (0..4).map(|_| Ok::<_, io::Error>(Bytes::from(vec![b' '; 1000])));
+        let body = Body::from_stream(futures_util::stream::iter(chunks));
+        assert_eq!(read(body, 1500).await, Err(BodyError::TooLarge));
+
+        let chunks = (0..4).map(|_| Ok::<_, io::Error>(Bytes::from(vec![b' '; 1000])));
+        let body = Body::from_stream(futures_util::stream::iter(chunks));
+        assert_eq!(drain(body).await, 4000);
+        assert_eq!(read(Body::from("abc"), 3).await.unwrap(), "abc");
     }
 
     #[test]

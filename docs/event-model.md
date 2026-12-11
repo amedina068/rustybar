@@ -317,14 +317,20 @@ The scrubber runs after the normalization and before the worker writes the event
 
 1. **Headers.** The values of `Authorization`, `Proxy-Authorization`, `Cookie`, and `Set-Cookie` become `[Filtered]`. The comparison ignores case.
 2. **Cookies.** Every value of `request.cookies` becomes `[Filtered]`.
-3. **Sensitive keys.** A key matches when its lowercase name contains one of these words: `password`, `passwd`, `pwd`, `secret`, `token`, `api_key`, `apikey`, `access_key`, `auth`, `credentials`, `cookie`, `session`, `csrf`, `xsrf`, `private_key`, `credit_card`, `card_number`, `cvv`, `ssn`. The full value of a matching key becomes `[Filtered]`, also when it is an object, an array, or a number.
+3. **Sensitive keys.** Before the match, the scrubber changes the key to lowercase and puts `_` in place of each `-` and each space. So `X-Api-Key`, `access-key`, and `Client Secret` match. A key matches when this form contains one of these words: `password`, `passwd`, `pwd`, `secret`, `token`, `api_key`, `apikey`, `access_key`, `auth`, `credentials`, `cookie`, `session`, `csrf`, `xsrf`, `private_key`, `client_secret`, `credit_card`, `card_number`, `cvv`, `ssn`. The full value of a matching key becomes `[Filtered]`, also when it is an object, an array, or a number.
 4. **Card numbers.** In a string, a run of 13 to 19 digits that passes the Luhn check becomes `[Filtered]`. One space or one hyphen between two digits is part of the run.
 
-The scrubber applies rule 3 to the keys in these places, at all depths: `request.headers`, `request.data`, `request.env`, the parameters of `request.query_string`, `extra`, `contexts`, frame `vars`, breadcrumb `data`, `user.data`, and `mechanism.data`. In `request.query_string`, the value becomes `key=[Filtered]` with no percent-encoding.
+The scrubber applies rule 3 to the keys in these places, at all depths: `request.headers`, `request.data`, `request.env`, the parameters of `request.query_string`, the query parameters of `request.url`, `extra`, `contexts`, frame `vars`, breadcrumb `data`, `user.data`, and `mechanism.data`. In `request.query_string` and in `request.url`, the value becomes `key=[Filtered]` with no percent-encoding. The path of `request.url` stays.
+
+When `request.data` is a string, the scrubber reads it first:
+
+- A JSON object or array: the scrubber applies rules 3 and 4 to the parsed value. Then it writes the value back as a string.
+- A form body: the request has `Content-Type: application/x-www-form-urlencoded`, or the string is `key=value` pairs joined by `&`. The scrubber applies the rules of `request.query_string`. For example, `email=ana%40example.com&password=x` becomes `email=ana%40example.com&password=[Filtered]`.
+- Other text: only rule 4 applies.
 
 The scrubber applies rule 4 to the strings in the same places, and to `message.formatted`, `message.message`, `exception.values[].value`, and `breadcrumbs[].message`. Rule 4 does not apply to numbers.
 
-The default rules do not change `user`, `tags`, `transaction`, or `request.url`. The dashboard needs these values. The PII rules of the project (`projects.scrub_rules`) add to the default rules.
+The default rules do not change `tags`, `transaction`, the fields of `user` other than `user.data`, or the path of `request.url`. This is a decision: the grouping, the search, the issue filters, and `users_seen` need these values. A tag key such as `session` keeps its value. If an app puts a secret in a tag or in the transaction name, the app must remove it before it sends the event. The PII rules of the project (`projects.scrub_rules`) add to the default rules. The scrubber compares the project words with the same normal form of the key.
 
 `tests/fixtures/events/pii-scrubbed.json` shows each rule.
 

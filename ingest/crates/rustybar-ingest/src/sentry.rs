@@ -5,30 +5,45 @@
 //! `sentry_key` query parameter, and the `dsn` of the envelope header. When
 //! two sources are present, they must match. With no source, or with a key
 //! that is not active or that belongs to another project, the answer is 403.
+//!
+//! The order of the checks keeps the cost of a request with no valid key
+//! small:
+//!
+//! 1. The key of the header or the query. When it is not valid, the handler
+//!    discards the body with no decode and answers 403.
+//! 2. With no such key, the handler decodes only the first line of the
+//!    envelope (at most 64 KiB) and reads the key of the DSN.
+//! 3. After the key check, the handler decodes and parses the full body on
+//!    the blocking threads (`AppState::decode`).
 
 use std::collections::HashMap;
 use std::io::Read;
 
+use axum::body::Body;
 use axum::extract::{Path, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use base64::Engine;
 use bytes::Bytes;
-use ingest_core::envelope;
+use ingest_core::envelope::{self, EnvelopeError};
 use ingest_core::limits::{MAX_EVENT_BYTES, http};
 use ingest_core::model::{Endpoint, Protocol};
 use ingest_core::normalize;
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::body::{self, BodyError};
 use crate::ratelimit::Limited;
 use crate::spool::SpoolError;
 use crate::worker::{Meta, Source};
-use crate::{AppState, client_ip};
+use crate::{AppState, DecodeError, client_ip};
 
 /// The seconds that an SDK waits after a 429 for a full spool.
 const SPOOL_FULL_RETRY: u64 = 10;
+/// The seconds that an SDK waits after a 429 when no decode slot is free.
+const BUSY_RETRY: u64 = 1;
+/// The failure limiter key for a request with no client address.
+pub(crate) const UNKNOWN_ADDRESS: &str = "unknown";
 
 /// A Sentry error answer: `{"detail": "..."}` and the `X-Sentry-Error`
 /// header.
@@ -42,9 +57,13 @@ fn error(status: StatusCode, detail: &str) -> Response {
 
 fn body_error(problem: &BodyError) -> Response {
     match problem {
-        BodyError::TooLarge => error(StatusCode::PAYLOAD_TOO_LARGE, "The request is too large."),
+        BodyError::TooLarge => too_large(),
         other => error(StatusCode::BAD_REQUEST, &other.to_string()),
     }
+}
+
+fn too_large() -> Response {
+    error(StatusCode::PAYLOAD_TOO_LARGE, "The request is too large.")
 }
 
 fn too_many(retry_after: u64, scope: &str, detail: &str) -> Response {
@@ -55,6 +74,57 @@ fn too_many(retry_after: u64, scope: &str, detail: &str) -> Response {
         headers.insert("x-sentry-rate-limits", value);
     }
     response
+}
+
+fn decode_error(state: &AppState, problem: DecodeError) -> Response {
+    match problem {
+        DecodeError::Busy => {
+            state.metrics().rate_limited.add(1, &state.now());
+            too_many(
+                BUSY_RETRY,
+                "organization",
+                "The server decodes too many requests. Send again later.",
+            )
+        }
+        DecodeError::Failed => error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "The server cannot decode the request.",
+        ),
+    }
+}
+
+fn blocked(state: &AppState, retry_after: u64) -> Response {
+    state.metrics().rate_limited.add(1, &state.now());
+    too_many(
+        retry_after,
+        "organization",
+        "This address sent too many requests with a key that is not valid.",
+    )
+}
+
+/// Counts a request with no valid key for the client address. Over the
+/// limit of the address, the answer is 429 in place of the refusal.
+fn refused(state: &AppState, address: &str, refusal: Response) -> Response {
+    match state.failures().fail(address, state.now()) {
+        Ok(()) => refusal,
+        Err(retry_after) => blocked(state, retry_after),
+    }
+}
+
+/// The early answer before the body is read. The handler discards the body
+/// with no decode, so that NGINX does not answer 502. A body over the
+/// limit of the route gets 413, as before the key check.
+async fn refuse_unread(
+    state: &AppState,
+    address: &str,
+    body: Body,
+    limit: usize,
+    refusal: Response,
+) -> Response {
+    if body::drain(body).await > limit {
+        return too_large();
+    }
+    refused(state, address, refusal)
 }
 
 /// Reads `sentry_key` from a header value such as
@@ -91,13 +161,12 @@ fn dsn_parts(dsn: &str) -> Option<(String, Option<i64>)> {
     (!key.is_empty()).then_some((key, project))
 }
 
-/// The key that the request names, after the match rule.
-fn request_key(
+/// The key of the query and of the header, before the body. `None` when
+/// the request has neither.
+fn early_key(
     query: &HashMap<String, String>,
     headers: &HeaderMap,
-    dsn: Option<&str>,
-    project_id: i64,
-) -> Result<String, Response> {
+) -> Result<Option<String>, Response> {
     let mut keys: Vec<String> = Vec::new();
     if let Some(key) = query.get("sentry_key").filter(|k| !k.is_empty()) {
         keys.push(key.clone());
@@ -105,34 +174,53 @@ fn request_key(
     if let Some(key) = header_key(headers) {
         keys.push(key);
     }
-    if let Some(dsn) = dsn {
-        let Some((key, dsn_project)) = dsn_parts(dsn) else {
-            return Err(error(
-                StatusCode::FORBIDDEN,
-                "The DSN of the envelope is not valid.",
-            ));
-        };
-        if dsn_project.is_some_and(|id| id != project_id) {
-            return Err(error(
-                StatusCode::FORBIDDEN,
-                "The DSN of the envelope names another project.",
-            ));
-        }
-        keys.push(key);
-    }
-    let Some(first) = keys.first().cloned() else {
-        return Err(error(
-            StatusCode::FORBIDDEN,
-            "The request has no key. Send the X-Sentry-Auth header or the sentry_key parameter.",
-        ));
-    };
-    if keys.iter().any(|key| *key != first) {
-        return Err(error(
+    match keys.first() {
+        None => Ok(None),
+        Some(first) if keys.iter().all(|key| key == first) => Ok(Some(first.clone())),
+        Some(_) => Err(error(
             StatusCode::FORBIDDEN,
             "The keys of the request do not match.",
+        )),
+    }
+}
+
+fn no_key() -> Response {
+    error(
+        StatusCode::FORBIDDEN,
+        "The request has no key. Send the X-Sentry-Auth header or the sentry_key parameter.",
+    )
+}
+
+/// The key that the request names, after the match rule.
+fn request_key(
+    query: &HashMap<String, String>,
+    headers: &HeaderMap,
+    dsn: Option<&str>,
+    project_id: i64,
+) -> Result<String, Response> {
+    let early = early_key(query, headers)?;
+    let Some(dsn) = dsn else {
+        return early.ok_or_else(no_key);
+    };
+    let Some((key, dsn_project)) = dsn_parts(dsn) else {
+        return Err(error(
+            StatusCode::FORBIDDEN,
+            "The DSN of the envelope is not valid.",
+        ));
+    };
+    if dsn_project.is_some_and(|id| id != project_id) {
+        return Err(error(
+            StatusCode::FORBIDDEN,
+            "The DSN of the envelope names another project.",
         ));
     }
-    Ok(first)
+    match early {
+        Some(early) if early != key => Err(error(
+            StatusCode::FORBIDDEN,
+            "The keys of the request do not match.",
+        )),
+        _ => Ok(key),
+    }
 }
 
 /// The key row after the checks.
@@ -163,7 +251,7 @@ fn check_key(state: &AppState, public_key: &str, project_id: i64) -> Result<Acce
     Ok(Accepted {
         key_id: key.id,
         key_limit: key.rate_limit_per_minute,
-        project_limit,
+        project_limit: state.project_limit(key.rate_limit_per_minute, project_limit),
     })
 }
 
@@ -191,6 +279,122 @@ fn project_id(raw: &str) -> Result<i64, Response> {
         .map_err(|_| error(StatusCode::NOT_FOUND, "The project id is not a number."))
 }
 
+/// True when the payload of the request is a form field. Then the first
+/// line of the body is not the envelope header.
+fn is_form(headers: &HeaderMap) -> bool {
+    matches!(
+        body::media_type(headers).as_str(),
+        "application/x-www-form-urlencoded" | "multipart/form-data"
+    )
+}
+
+/// Finds the key in the DSN of the first line of the envelope. The handler
+/// decodes only this line.
+async fn dsn_key(
+    state: &AppState,
+    query: &HashMap<String, String>,
+    headers: &HeaderMap,
+    raw: &Bytes,
+    project_id: i64,
+) -> Result<Accepted, (Response, bool)> {
+    let (line, decoded) = {
+        let headers = headers.clone();
+        let raw = raw.clone();
+        state
+            .decode(move || {
+                let mut decoded = 0;
+                let line = body::first_line(
+                    &headers,
+                    &raw,
+                    http::MAX_ENVELOPE_HEADER_BYTES,
+                    &mut decoded,
+                );
+                (line, decoded)
+            })
+            .await
+            .map_err(|problem| (decode_error(state, problem), false))?
+    };
+    state.metrics().decoded_bytes.add(decoded, &state.now());
+    let line = line.map_err(|problem| (body_error(&problem), false))?;
+    let header = match serde_json::from_slice::<Value>(&line) {
+        Ok(Value::Object(header)) => header,
+        _ if is_form(headers) => return Err((no_key(), true)),
+        _ => {
+            return Err((
+                error(
+                    StatusCode::BAD_REQUEST,
+                    &format!("The envelope is not valid: {}.", EnvelopeError::Header),
+                ),
+                false,
+            ));
+        }
+    };
+    let dsn = header.get("dsn").and_then(Value::as_str);
+    request_key(query, headers, dsn, project_id)
+        .and_then(|key| check_key(state, &key, project_id))
+        .map_err(|refusal| (refusal, true))
+}
+
+/// The envelope after the decode and the parse.
+struct Prepared {
+    header: Map<String, Value>,
+    events: Vec<(String, Bytes)>,
+    client_discarded: u64,
+    dropped_items: u64,
+}
+
+/// Decodes and parses an envelope. It runs on a blocking thread.
+fn prepare_envelope(
+    headers: &HeaderMap,
+    raw: Bytes,
+    decoded: &mut u64,
+) -> Result<Prepared, Response> {
+    let data = body::decode(headers, raw, http::MAX_ENVELOPE_BYTES, decoded)
+        .map_err(|problem| body_error(&problem))?;
+    let data = tokio::runtime::Handle::current()
+        .block_on(body::payload(headers, data, &["envelope", "sentry"]))
+        .map_err(|problem| body_error(&problem))?;
+    let parsed = envelope::parse(&data).map_err(|problem| match problem {
+        EnvelopeError::TooManyItems => error(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            &format!("The envelope is not valid: {problem}."),
+        ),
+        other => error(
+            StatusCode::BAD_REQUEST,
+            &format!("The envelope is not valid: {other}."),
+        ),
+    })?;
+
+    let header_id = parsed.header.get("event_id").and_then(Value::as_str);
+    let mut prepared = Prepared {
+        header: Map::new(),
+        events: Vec::new(),
+        client_discarded: 0,
+        dropped_items: 0,
+    };
+    for item in &parsed.items {
+        match item.ty() {
+            "event" => {
+                if item.payload.len() > MAX_EVENT_BYTES {
+                    return Err(error(
+                        StatusCode::PAYLOAD_TOO_LARGE,
+                        "The event is larger than 1 MiB.",
+                    ));
+                }
+                let id = event_id(item.payload, header_id)?;
+                prepared.events.push((id, data.slice_ref(item.payload)));
+            }
+            "client_report" => {
+                prepared.client_discarded += discarded_events(item.payload);
+                prepared.dropped_items += 1;
+            }
+            _ => prepared.dropped_items += 1,
+        }
+    }
+    prepared.header = parsed.header;
+    Ok(prepared)
+}
+
 /// `POST /api/{project_id}/envelope/`
 pub async fn envelope(
     State(state): State<AppState>,
@@ -203,70 +407,78 @@ pub async fn envelope(
         Err(response) => return response,
     };
     let client_ip = client_ip(&request);
+    let address = client_ip.as_deref().unwrap_or(UNKNOWN_ADDRESS);
     let (parts, body) = request.into_parts();
-    let raw = match body::read(body, http::MAX_COMPRESSED_BYTES).await {
+    let limit = http::MAX_ENVELOPE_BYTES;
+
+    // 1. The key of the header or the query, before the body.
+    let early = match early_key(&query, &parts.headers) {
+        Ok(Some(key)) => match check_key(&state, &key, project_id) {
+            Ok(accepted) => Some(accepted),
+            Err(refusal) => return refuse_unread(&state, address, body, limit, refusal).await,
+        },
+        Ok(None) => {
+            if let Some(retry_after) = state.failures().blocked(address, state.now()) {
+                if body::drain(body).await > limit {
+                    return too_large();
+                }
+                return blocked(&state, retry_after);
+            }
+            None
+        }
+        Err(refusal) => return refuse_unread(&state, address, body, limit, refusal).await,
+    };
+    let raw = match body::read(body, limit).await {
         Ok(raw) => raw,
         Err(e) => return body_error(&e),
     };
-    let data = match body::decode(&parts.headers, raw, http::MAX_ENVELOPE_BYTES) {
-        Ok(data) => data,
-        Err(e) => return body_error(&e),
-    };
-    let data = match body::payload(&parts.headers, data, &["envelope", "sentry"]).await {
-        Ok(data) => data,
-        Err(e) => return body_error(&e),
-    };
-    let parsed = match envelope::parse(&data) {
-        Ok(parsed) => parsed,
-        Err(e) => {
-            return error(
-                StatusCode::BAD_REQUEST,
-                &format!("The envelope is not valid: {e}."),
-            );
-        }
+
+    // 2. With no such key, the key of the DSN in the first line.
+    let accepted = match early {
+        Some(accepted) => accepted,
+        None => match dsn_key(&state, &query, &parts.headers, &raw, project_id).await {
+            Ok(accepted) => accepted,
+            Err((refusal, true)) => return refused(&state, address, refusal),
+            Err((response, false)) => return response,
+        },
     };
 
-    let dsn = parsed.header.get("dsn").and_then(Value::as_str);
-    let public_key = match request_key(&query, &parts.headers, dsn, project_id) {
-        Ok(key) => key,
-        Err(response) => return response,
+    // 3. The full decode and the parse.
+    let headers = parts.headers.clone();
+    let (prepared, decoded) = match state
+        .decode(move || {
+            let mut decoded = 0;
+            let prepared = prepare_envelope(&headers, raw, &mut decoded);
+            (prepared, decoded)
+        })
+        .await
+    {
+        Ok(result) => result,
+        Err(problem) => return decode_error(&state, problem),
     };
-    let accepted = match check_key(&state, &public_key, project_id) {
-        Ok(accepted) => accepted,
-        Err(response) => return response,
-    };
-
     let now = state.now();
-    let header_id = parsed.header.get("event_id").and_then(Value::as_str);
-    let mut events: Vec<(String, &[u8])> = Vec::new();
-    let mut dropped_items = 0;
-    for item in &parsed.items {
-        match item.ty() {
-            "event" => {
-                if item.payload.len() > MAX_EVENT_BYTES {
-                    return error(
-                        StatusCode::PAYLOAD_TOO_LARGE,
-                        "The event is larger than 1 MiB.",
-                    );
-                }
-                match event_id(item.payload, header_id) {
-                    Ok(id) => events.push((id, item.payload)),
-                    Err(response) => return response,
-                }
-            }
-            "client_report" => {
-                state
-                    .metrics()
-                    .client_discarded
-                    .add(discarded_events(item.payload), &now);
-                dropped_items += 1;
-            }
-            _ => dropped_items += 1,
-        }
+    state.metrics().decoded_bytes.add(decoded, &now);
+    let prepared = match prepared {
+        Ok(prepared) => prepared,
+        Err(response) => return response,
+    };
+    // The DSN of the full header must match the key.
+    let dsn = prepared.header.get("dsn").and_then(Value::as_str);
+    if let Err(refusal) = request_key(&query, &parts.headers, dsn, project_id) {
+        return refusal;
     }
-    state.metrics().items_dropped.add(dropped_items, &now);
 
-    if events.is_empty() {
+    state
+        .metrics()
+        .client_discarded
+        .add(prepared.client_discarded, &now);
+    state
+        .metrics()
+        .items_dropped
+        .add(prepared.dropped_items, &now);
+
+    let header_id = prepared.header.get("event_id").and_then(Value::as_str);
+    if prepared.events.is_empty() {
         state.keys().mark_used(accepted.key_id, now);
         let id = header_id
             .and_then(normalize::uuid)
@@ -277,14 +489,15 @@ pub async fn envelope(
         };
     }
 
-    let first_id = events[0].0.replace('-', "");
+    let first_id = prepared.events[0].0.replace('-', "");
     let source = Source {
         protocol: Protocol::Sentry,
         endpoint: Endpoint::Envelope,
         project_id,
         key_id: accepted.key_id,
     };
-    let records = events
+    let records = prepared
+        .events
         .iter()
         .map(|(id, payload)| {
             Meta::new(&source, id.clone(), &now, client_ip.clone()).record(payload)
@@ -296,8 +509,31 @@ pub async fn envelope(
     axum::Json(json!({ "id": first_id })).into_response()
 }
 
+/// Decodes one `/store/` event. It runs on a blocking thread.
+fn prepare_store(
+    headers: &HeaderMap,
+    raw: Bytes,
+    decoded: &mut u64,
+) -> Result<(String, Bytes), Response> {
+    let data = body::decode(headers, raw, http::MAX_EVENT_BODY_BYTES, decoded)
+        .map_err(|problem| body_error(&problem))?;
+    let data = tokio::runtime::Handle::current()
+        .block_on(body::payload(headers, data, &["sentry", "event"]))
+        .map(legacy_body)
+        .map_err(|problem| body_error(&problem))?;
+    if data.len() > MAX_EVENT_BYTES {
+        return Err(error(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "The event is larger than 1 MiB.",
+        ));
+    }
+    let id = event_id(&data, None)?;
+    Ok((id, data))
+}
+
 /// `POST /api/{project_id}/store/`. The body is one event. A very old
-/// client sends the event as base64 of zlib data.
+/// client sends the event as base64 of zlib data. The key must be in the
+/// header or in the query.
 pub async fn store(
     State(state): State<AppState>,
     Path(project): Path<String>,
@@ -309,40 +545,39 @@ pub async fn store(
         Err(response) => return response,
     };
     let client_ip = client_ip(&request);
+    let address = client_ip.as_deref().unwrap_or(UNKNOWN_ADDRESS);
     let (parts, body) = request.into_parts();
-    let raw = match body::read(body, http::MAX_COMPRESSED_BYTES).await {
+    let limit = http::MAX_EVENT_BODY_BYTES;
+
+    let accepted = match request_key(&query, &parts.headers, None, project_id)
+        .and_then(|key| check_key(&state, &key, project_id))
+    {
+        Ok(accepted) => accepted,
+        Err(refusal) => return refuse_unread(&state, address, body, limit, refusal).await,
+    };
+    let raw = match body::read(body, limit).await {
         Ok(raw) => raw,
         Err(e) => return body_error(&e),
     };
-    let data = match body::decode(&parts.headers, raw, http::MAX_EVENT_BODY_BYTES) {
-        Ok(data) => data,
-        Err(e) => return body_error(&e),
+    let headers = parts.headers.clone();
+    let (prepared, decoded) = match state
+        .decode(move || {
+            let mut decoded = 0;
+            let prepared = prepare_store(&headers, raw, &mut decoded);
+            (prepared, decoded)
+        })
+        .await
+    {
+        Ok(result) => result,
+        Err(problem) => return decode_error(&state, problem),
     };
-    let data = match body::payload(&parts.headers, data, &["sentry", "event"]).await {
-        Ok(data) => legacy_body(data),
-        Err(e) => return body_error(&e),
-    };
-    if data.len() > MAX_EVENT_BYTES {
-        return error(
-            StatusCode::PAYLOAD_TOO_LARGE,
-            "The event is larger than 1 MiB.",
-        );
-    }
-
-    let public_key = match request_key(&query, &parts.headers, None, project_id) {
-        Ok(key) => key,
-        Err(response) => return response,
-    };
-    let accepted = match check_key(&state, &public_key, project_id) {
-        Ok(accepted) => accepted,
-        Err(response) => return response,
-    };
-    let id = match event_id(&data, None) {
-        Ok(id) => id,
-        Err(response) => return response,
-    };
-
     let now = state.now();
+    state.metrics().decoded_bytes.add(decoded, &now);
+    let (id, data) = match prepared {
+        Ok(prepared) => prepared,
+        Err(response) => return response,
+    };
+
     let source = Source {
         protocol: Protocol::Sentry,
         endpoint: Endpoint::Store,
@@ -381,7 +616,7 @@ async fn spool(
             "The key or the project is over its rate limit.",
         ));
     }
-    match state.spool().append(records).await {
+    match state.spool().append(project_id, records).await {
         Ok(()) => {
             state.metrics().accepted.add(u64::from(count), &now);
             state.keys().mark_used(accepted.key_id, now);
@@ -393,6 +628,14 @@ async fn spool(
                 SPOOL_FULL_RETRY,
                 "organization",
                 "The server has too many events to write. Send again later.",
+            ))
+        }
+        Err(SpoolError::ProjectFull) => {
+            state.metrics().rate_limited.add(1, &now);
+            Err(too_many(
+                SPOOL_FULL_RETRY,
+                "project",
+                "The project has too many events that the server did not write. Send again later.",
             ))
         }
         Err(other) => {

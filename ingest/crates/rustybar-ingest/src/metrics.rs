@@ -98,6 +98,9 @@ pub struct Metrics {
     /// The `quantity` sum of the `discarded_events` of the `client_report`
     /// items. The SDKs dropped these events before they sent them.
     pub client_discarded: Counter,
+    /// The bytes that the handlers decompressed. `/healthz` does not report
+    /// it. The tests use it to show that a refused request decodes nothing.
+    pub decoded_bytes: Counter,
     pub worker: Mutex<WorkerState>,
 }
 
