@@ -3,8 +3,8 @@ CREATE TABLE alert_rule_channel (
     alert_rule_id bigint NOT NULL,
     notification_channel_id bigint NOT NULL
 );
-ALTER TABLE ONLY alert_rule_channel ALTER COLUMN alert_rule_id SET (pg_attver=31580448);
-ALTER TABLE ONLY alert_rule_channel ALTER COLUMN notification_channel_id SET (pg_attver=31580448);
+ALTER TABLE ONLY alert_rule_channel ALTER COLUMN alert_rule_id SET (pg_attver=91873336);
+ALTER TABLE ONLY alert_rule_channel ALTER COLUMN notification_channel_id SET (pg_attver=91873336);
 
 CREATE TABLE alert_rules (
     id bigint NOT NULL,
@@ -18,20 +18,22 @@ CREATE TABLE alert_rules (
     is_active boolean DEFAULT true NOT NULL,
     last_fired_at timestamp(0) without time zone,
     created_at timestamp(0) without time zone,
-    updated_at timestamp(0) without time zone
+    updated_at timestamp(0) without time zone,
+    min_level character varying(16)
 );
-ALTER TABLE ONLY alert_rules ALTER COLUMN id SET (pg_attver=31556544);
-ALTER TABLE ONLY alert_rules ALTER COLUMN project_id SET (pg_attver=31556544);
-ALTER TABLE ONLY alert_rules ALTER COLUMN name SET (pg_attver=31556544);
-ALTER TABLE ONLY alert_rules ALTER COLUMN trigger SET (pg_attver=31556544);
-ALTER TABLE ONLY alert_rules ALTER COLUMN threshold_count SET (pg_attver=31556544);
-ALTER TABLE ONLY alert_rules ALTER COLUMN threshold_window_minutes SET (pg_attver=31556544);
-ALTER TABLE ONLY alert_rules ALTER COLUMN environment SET (pg_attver=31556544);
-ALTER TABLE ONLY alert_rules ALTER COLUMN cooldown_minutes SET (pg_attver=31556544);
-ALTER TABLE ONLY alert_rules ALTER COLUMN is_active SET (pg_attver=31556544);
-ALTER TABLE ONLY alert_rules ALTER COLUMN last_fired_at SET (pg_attver=31556544);
-ALTER TABLE ONLY alert_rules ALTER COLUMN created_at SET (pg_attver=31556544);
-ALTER TABLE ONLY alert_rules ALTER COLUMN updated_at SET (pg_attver=31556544);
+ALTER TABLE ONLY alert_rules ALTER COLUMN id SET (pg_attver=91849424);
+ALTER TABLE ONLY alert_rules ALTER COLUMN project_id SET (pg_attver=91849424);
+ALTER TABLE ONLY alert_rules ALTER COLUMN name SET (pg_attver=91849424);
+ALTER TABLE ONLY alert_rules ALTER COLUMN trigger SET (pg_attver=91849424);
+ALTER TABLE ONLY alert_rules ALTER COLUMN threshold_count SET (pg_attver=91849424);
+ALTER TABLE ONLY alert_rules ALTER COLUMN threshold_window_minutes SET (pg_attver=91849424);
+ALTER TABLE ONLY alert_rules ALTER COLUMN environment SET (pg_attver=91849424);
+ALTER TABLE ONLY alert_rules ALTER COLUMN cooldown_minutes SET (pg_attver=91849424);
+ALTER TABLE ONLY alert_rules ALTER COLUMN is_active SET (pg_attver=91849424);
+ALTER TABLE ONLY alert_rules ALTER COLUMN last_fired_at SET (pg_attver=91849424);
+ALTER TABLE ONLY alert_rules ALTER COLUMN created_at SET (pg_attver=91849424);
+ALTER TABLE ONLY alert_rules ALTER COLUMN updated_at SET (pg_attver=91849424);
+ALTER TABLE ONLY alert_rules ALTER COLUMN min_level SET (pg_attver=92054920);
 
 CREATE SEQUENCE alert_rules_id_seq
     START WITH 1
@@ -47,18 +49,18 @@ CREATE TABLE cache (
     value text NOT NULL,
     expiration bigint NOT NULL
 );
-ALTER TABLE ONLY cache ALTER COLUMN key SET (pg_attver=31011808);
-ALTER TABLE ONLY cache ALTER COLUMN value SET (pg_attver=31011808);
-ALTER TABLE ONLY cache ALTER COLUMN expiration SET (pg_attver=31011808);
+ALTER TABLE ONLY cache ALTER COLUMN key SET (pg_attver=91304584);
+ALTER TABLE ONLY cache ALTER COLUMN value SET (pg_attver=91304584);
+ALTER TABLE ONLY cache ALTER COLUMN expiration SET (pg_attver=91304584);
 
 CREATE TABLE cache_locks (
     key character varying(255) NOT NULL,
     owner character varying(255) NOT NULL,
     expiration bigint NOT NULL
 );
-ALTER TABLE ONLY cache_locks ALTER COLUMN key SET (pg_attver=31026336);
-ALTER TABLE ONLY cache_locks ALTER COLUMN owner SET (pg_attver=31026336);
-ALTER TABLE ONLY cache_locks ALTER COLUMN expiration SET (pg_attver=31026336);
+ALTER TABLE ONLY cache_locks ALTER COLUMN key SET (pg_attver=91319112);
+ALTER TABLE ONLY cache_locks ALTER COLUMN owner SET (pg_attver=91319112);
+ALTER TABLE ONLY cache_locks ALTER COLUMN expiration SET (pg_attver=91319112);
 
 CREATE TABLE environments (
     id bigint NOT NULL,
@@ -68,12 +70,12 @@ CREATE TABLE environments (
     created_at timestamp(0) without time zone,
     updated_at timestamp(0) without time zone
 );
-ALTER TABLE ONLY environments ALTER COLUMN id SET (pg_attver=31348016);
-ALTER TABLE ONLY environments ALTER COLUMN project_id SET (pg_attver=31348016);
-ALTER TABLE ONLY environments ALTER COLUMN name SET (pg_attver=31348016);
-ALTER TABLE ONLY environments ALTER COLUMN is_hidden SET (pg_attver=31348016);
-ALTER TABLE ONLY environments ALTER COLUMN created_at SET (pg_attver=31348016);
-ALTER TABLE ONLY environments ALTER COLUMN updated_at SET (pg_attver=31348016);
+ALTER TABLE ONLY environments ALTER COLUMN id SET (pg_attver=91640856);
+ALTER TABLE ONLY environments ALTER COLUMN project_id SET (pg_attver=91640856);
+ALTER TABLE ONLY environments ALTER COLUMN name SET (pg_attver=91640856);
+ALTER TABLE ONLY environments ALTER COLUMN is_hidden SET (pg_attver=91640856);
+ALTER TABLE ONLY environments ALTER COLUMN created_at SET (pg_attver=91640856);
+ALTER TABLE ONLY environments ALTER COLUMN updated_at SET (pg_attver=91640856);
 
 CREATE SEQUENCE environments_id_seq
     START WITH 1
@@ -92,12 +94,12 @@ CREATE TABLE event_tags (
     key character varying(64) NOT NULL,
     value character varying(200) NOT NULL
 );
-ALTER TABLE ONLY event_tags ALTER COLUMN id SET (pg_attver=31470744);
-ALTER TABLE ONLY event_tags ALTER COLUMN event_id SET (pg_attver=31470744);
-ALTER TABLE ONLY event_tags ALTER COLUMN project_id SET (pg_attver=31470744);
-ALTER TABLE ONLY event_tags ALTER COLUMN issue_id SET (pg_attver=31470744);
-ALTER TABLE ONLY event_tags ALTER COLUMN key SET (pg_attver=31470744);
-ALTER TABLE ONLY event_tags ALTER COLUMN value SET (pg_attver=31470744);
+ALTER TABLE ONLY event_tags ALTER COLUMN id SET (pg_attver=91763608);
+ALTER TABLE ONLY event_tags ALTER COLUMN event_id SET (pg_attver=91763608);
+ALTER TABLE ONLY event_tags ALTER COLUMN project_id SET (pg_attver=91763608);
+ALTER TABLE ONLY event_tags ALTER COLUMN issue_id SET (pg_attver=91763608);
+ALTER TABLE ONLY event_tags ALTER COLUMN key SET (pg_attver=91763608);
+ALTER TABLE ONLY event_tags ALTER COLUMN value SET (pg_attver=91763608);
 
 CREATE SEQUENCE event_tags_id_seq
     START WITH 1
@@ -123,19 +125,19 @@ CREATE TABLE events (
     payload bytea NOT NULL,
     payload_size integer NOT NULL
 );
-ALTER TABLE ONLY events ALTER COLUMN id SET (pg_attver=31427904);
-ALTER TABLE ONLY events ALTER COLUMN project_id SET (pg_attver=31427904);
-ALTER TABLE ONLY events ALTER COLUMN issue_id SET (pg_attver=31427904);
-ALTER TABLE ONLY events ALTER COLUMN event_id SET (pg_attver=31427904);
-ALTER TABLE ONLY events ALTER COLUMN received_at SET (pg_attver=31427904);
-ALTER TABLE ONLY events ALTER COLUMN occurred_at SET (pg_attver=31427904);
-ALTER TABLE ONLY events ALTER COLUMN environment SET (pg_attver=31427904);
-ALTER TABLE ONLY events ALTER COLUMN release SET (pg_attver=31427904);
-ALTER TABLE ONLY events ALTER COLUMN level SET (pg_attver=31427904);
-ALTER TABLE ONLY events ALTER COLUMN platform SET (pg_attver=31427904);
-ALTER TABLE ONLY events ALTER COLUMN user_id SET (pg_attver=31427904);
-ALTER TABLE ONLY events ALTER COLUMN payload SET (pg_attver=31427904);
-ALTER TABLE ONLY events ALTER COLUMN payload_size SET (pg_attver=31427904);
+ALTER TABLE ONLY events ALTER COLUMN id SET (pg_attver=91720760);
+ALTER TABLE ONLY events ALTER COLUMN project_id SET (pg_attver=91720760);
+ALTER TABLE ONLY events ALTER COLUMN issue_id SET (pg_attver=91720760);
+ALTER TABLE ONLY events ALTER COLUMN event_id SET (pg_attver=91720760);
+ALTER TABLE ONLY events ALTER COLUMN received_at SET (pg_attver=91720760);
+ALTER TABLE ONLY events ALTER COLUMN occurred_at SET (pg_attver=91720760);
+ALTER TABLE ONLY events ALTER COLUMN environment SET (pg_attver=91720760);
+ALTER TABLE ONLY events ALTER COLUMN release SET (pg_attver=91720760);
+ALTER TABLE ONLY events ALTER COLUMN level SET (pg_attver=91720760);
+ALTER TABLE ONLY events ALTER COLUMN platform SET (pg_attver=91720760);
+ALTER TABLE ONLY events ALTER COLUMN user_id SET (pg_attver=91720760);
+ALTER TABLE ONLY events ALTER COLUMN payload SET (pg_attver=91720760);
+ALTER TABLE ONLY events ALTER COLUMN payload_size SET (pg_attver=91720760);
 
 CREATE SEQUENCE events_id_seq
     START WITH 1
@@ -155,13 +157,13 @@ CREATE TABLE failed_jobs (
     exception text NOT NULL,
     failed_at timestamp(0) without time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
 );
-ALTER TABLE ONLY failed_jobs ALTER COLUMN id SET (pg_attver=31084360);
-ALTER TABLE ONLY failed_jobs ALTER COLUMN uuid SET (pg_attver=31084360);
-ALTER TABLE ONLY failed_jobs ALTER COLUMN connection SET (pg_attver=31084360);
-ALTER TABLE ONLY failed_jobs ALTER COLUMN queue SET (pg_attver=31084360);
-ALTER TABLE ONLY failed_jobs ALTER COLUMN payload SET (pg_attver=31084360);
-ALTER TABLE ONLY failed_jobs ALTER COLUMN exception SET (pg_attver=31084360);
-ALTER TABLE ONLY failed_jobs ALTER COLUMN failed_at SET (pg_attver=31084360);
+ALTER TABLE ONLY failed_jobs ALTER COLUMN id SET (pg_attver=91377144);
+ALTER TABLE ONLY failed_jobs ALTER COLUMN uuid SET (pg_attver=91377144);
+ALTER TABLE ONLY failed_jobs ALTER COLUMN connection SET (pg_attver=91377144);
+ALTER TABLE ONLY failed_jobs ALTER COLUMN queue SET (pg_attver=91377144);
+ALTER TABLE ONLY failed_jobs ALTER COLUMN payload SET (pg_attver=91377144);
+ALTER TABLE ONLY failed_jobs ALTER COLUMN exception SET (pg_attver=91377144);
+ALTER TABLE ONLY failed_jobs ALTER COLUMN failed_at SET (pg_attver=91377144);
 
 CREATE SEQUENCE failed_jobs_id_seq
     START WITH 1
@@ -180,12 +182,12 @@ CREATE TABLE issue_activity (
     data json,
     created_at timestamp(0) without time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
 );
-ALTER TABLE ONLY issue_activity ALTER COLUMN id SET (pg_attver=31671288);
-ALTER TABLE ONLY issue_activity ALTER COLUMN issue_id SET (pg_attver=31671288);
-ALTER TABLE ONLY issue_activity ALTER COLUMN user_id SET (pg_attver=31671288);
-ALTER TABLE ONLY issue_activity ALTER COLUMN type SET (pg_attver=31671288);
-ALTER TABLE ONLY issue_activity ALTER COLUMN data SET (pg_attver=31671288);
-ALTER TABLE ONLY issue_activity ALTER COLUMN created_at SET (pg_attver=31671288);
+ALTER TABLE ONLY issue_activity ALTER COLUMN id SET (pg_attver=91964184);
+ALTER TABLE ONLY issue_activity ALTER COLUMN issue_id SET (pg_attver=91964184);
+ALTER TABLE ONLY issue_activity ALTER COLUMN user_id SET (pg_attver=91964184);
+ALTER TABLE ONLY issue_activity ALTER COLUMN type SET (pg_attver=91964184);
+ALTER TABLE ONLY issue_activity ALTER COLUMN data SET (pg_attver=91964184);
+ALTER TABLE ONLY issue_activity ALTER COLUMN created_at SET (pg_attver=91964184);
 
 CREATE SEQUENCE issue_activity_id_seq
     START WITH 1
@@ -204,12 +206,12 @@ CREATE TABLE issue_comments (
     created_at timestamp(0) without time zone,
     updated_at timestamp(0) without time zone
 );
-ALTER TABLE ONLY issue_comments ALTER COLUMN id SET (pg_attver=31641464);
-ALTER TABLE ONLY issue_comments ALTER COLUMN issue_id SET (pg_attver=31641464);
-ALTER TABLE ONLY issue_comments ALTER COLUMN user_id SET (pg_attver=31641464);
-ALTER TABLE ONLY issue_comments ALTER COLUMN body SET (pg_attver=31641464);
-ALTER TABLE ONLY issue_comments ALTER COLUMN created_at SET (pg_attver=31641464);
-ALTER TABLE ONLY issue_comments ALTER COLUMN updated_at SET (pg_attver=31641464);
+ALTER TABLE ONLY issue_comments ALTER COLUMN id SET (pg_attver=91934360);
+ALTER TABLE ONLY issue_comments ALTER COLUMN issue_id SET (pg_attver=91934360);
+ALTER TABLE ONLY issue_comments ALTER COLUMN user_id SET (pg_attver=91934360);
+ALTER TABLE ONLY issue_comments ALTER COLUMN body SET (pg_attver=91934360);
+ALTER TABLE ONLY issue_comments ALTER COLUMN created_at SET (pg_attver=91934360);
+ALTER TABLE ONLY issue_comments ALTER COLUMN updated_at SET (pg_attver=91934360);
 
 CREATE SEQUENCE issue_comments_id_seq
     START WITH 1
@@ -226,10 +228,10 @@ CREATE TABLE issue_hourly_counts (
     hour timestamp(0) without time zone NOT NULL,
     count integer DEFAULT 0 NOT NULL
 );
-ALTER TABLE ONLY issue_hourly_counts ALTER COLUMN issue_id SET (pg_attver=31491808);
-ALTER TABLE ONLY issue_hourly_counts ALTER COLUMN project_id SET (pg_attver=31491808);
-ALTER TABLE ONLY issue_hourly_counts ALTER COLUMN hour SET (pg_attver=31491808);
-ALTER TABLE ONLY issue_hourly_counts ALTER COLUMN count SET (pg_attver=31491808);
+ALTER TABLE ONLY issue_hourly_counts ALTER COLUMN issue_id SET (pg_attver=91784680);
+ALTER TABLE ONLY issue_hourly_counts ALTER COLUMN project_id SET (pg_attver=91784680);
+ALTER TABLE ONLY issue_hourly_counts ALTER COLUMN hour SET (pg_attver=91784680);
+ALTER TABLE ONLY issue_hourly_counts ALTER COLUMN count SET (pg_attver=91784680);
 
 CREATE TABLE issue_signals (
     id bigint NOT NULL,
@@ -243,16 +245,16 @@ CREATE TABLE issue_signals (
     processed_at timestamp(0) without time zone,
     attempts smallint DEFAULT '0'::smallint NOT NULL
 );
-ALTER TABLE ONLY issue_signals ALTER COLUMN id SET (pg_attver=31599304);
-ALTER TABLE ONLY issue_signals ALTER COLUMN project_id SET (pg_attver=31599304);
-ALTER TABLE ONLY issue_signals ALTER COLUMN issue_id SET (pg_attver=31599304);
-ALTER TABLE ONLY issue_signals ALTER COLUMN kind SET (pg_attver=31599304);
-ALTER TABLE ONLY issue_signals ALTER COLUMN event_id SET (pg_attver=31599304);
-ALTER TABLE ONLY issue_signals ALTER COLUMN alert_rule_id SET (pg_attver=31599304);
-ALTER TABLE ONLY issue_signals ALTER COLUMN data SET (pg_attver=31599304);
-ALTER TABLE ONLY issue_signals ALTER COLUMN created_at SET (pg_attver=31599304);
-ALTER TABLE ONLY issue_signals ALTER COLUMN processed_at SET (pg_attver=31599304);
-ALTER TABLE ONLY issue_signals ALTER COLUMN attempts SET (pg_attver=31599304);
+ALTER TABLE ONLY issue_signals ALTER COLUMN id SET (pg_attver=91892192);
+ALTER TABLE ONLY issue_signals ALTER COLUMN project_id SET (pg_attver=91892192);
+ALTER TABLE ONLY issue_signals ALTER COLUMN issue_id SET (pg_attver=91892192);
+ALTER TABLE ONLY issue_signals ALTER COLUMN kind SET (pg_attver=91892192);
+ALTER TABLE ONLY issue_signals ALTER COLUMN event_id SET (pg_attver=91892192);
+ALTER TABLE ONLY issue_signals ALTER COLUMN alert_rule_id SET (pg_attver=91892192);
+ALTER TABLE ONLY issue_signals ALTER COLUMN data SET (pg_attver=91892192);
+ALTER TABLE ONLY issue_signals ALTER COLUMN created_at SET (pg_attver=91892192);
+ALTER TABLE ONLY issue_signals ALTER COLUMN processed_at SET (pg_attver=91892192);
+ALTER TABLE ONLY issue_signals ALTER COLUMN attempts SET (pg_attver=91892192);
 
 CREATE SEQUENCE issue_signals_id_seq
     START WITH 1
@@ -289,30 +291,30 @@ CREATE TABLE issues (
     created_at timestamp(0) without time zone,
     updated_at timestamp(0) without time zone
 );
-ALTER TABLE ONLY issues ALTER COLUMN id SET (pg_attver=31378784);
-ALTER TABLE ONLY issues ALTER COLUMN project_id SET (pg_attver=31378784);
-ALTER TABLE ONLY issues ALTER COLUMN fingerprint SET (pg_attver=31378784);
-ALTER TABLE ONLY issues ALTER COLUMN secondary_hash SET (pg_attver=31378784);
-ALTER TABLE ONLY issues ALTER COLUMN grouping_version SET (pg_attver=31378784);
-ALTER TABLE ONLY issues ALTER COLUMN title SET (pg_attver=31378784);
-ALTER TABLE ONLY issues ALTER COLUMN culprit SET (pg_attver=31378784);
-ALTER TABLE ONLY issues ALTER COLUMN level SET (pg_attver=31378784);
-ALTER TABLE ONLY issues ALTER COLUMN platform SET (pg_attver=31378784);
-ALTER TABLE ONLY issues ALTER COLUMN status SET (pg_attver=31378784);
-ALTER TABLE ONLY issues ALTER COLUMN is_regression SET (pg_attver=31378784);
-ALTER TABLE ONLY issues ALTER COLUMN regressed_at SET (pg_attver=31378784);
-ALTER TABLE ONLY issues ALTER COLUMN resolved_at SET (pg_attver=31378784);
-ALTER TABLE ONLY issues ALTER COLUMN resolved_in_release SET (pg_attver=31378784);
-ALTER TABLE ONLY issues ALTER COLUMN muted_until SET (pg_attver=31378784);
-ALTER TABLE ONLY issues ALTER COLUMN assigned_user_id SET (pg_attver=31378784);
-ALTER TABLE ONLY issues ALTER COLUMN first_seen SET (pg_attver=31378784);
-ALTER TABLE ONLY issues ALTER COLUMN last_seen SET (pg_attver=31378784);
-ALTER TABLE ONLY issues ALTER COLUMN times_seen SET (pg_attver=31378784);
-ALTER TABLE ONLY issues ALTER COLUMN users_seen SET (pg_attver=31378784);
-ALTER TABLE ONLY issues ALTER COLUMN first_release SET (pg_attver=31378784);
-ALTER TABLE ONLY issues ALTER COLUMN last_release SET (pg_attver=31378784);
-ALTER TABLE ONLY issues ALTER COLUMN created_at SET (pg_attver=31378784);
-ALTER TABLE ONLY issues ALTER COLUMN updated_at SET (pg_attver=31378784);
+ALTER TABLE ONLY issues ALTER COLUMN id SET (pg_attver=91671632);
+ALTER TABLE ONLY issues ALTER COLUMN project_id SET (pg_attver=91671632);
+ALTER TABLE ONLY issues ALTER COLUMN fingerprint SET (pg_attver=91671632);
+ALTER TABLE ONLY issues ALTER COLUMN secondary_hash SET (pg_attver=91671632);
+ALTER TABLE ONLY issues ALTER COLUMN grouping_version SET (pg_attver=91671632);
+ALTER TABLE ONLY issues ALTER COLUMN title SET (pg_attver=91671632);
+ALTER TABLE ONLY issues ALTER COLUMN culprit SET (pg_attver=91671632);
+ALTER TABLE ONLY issues ALTER COLUMN level SET (pg_attver=91671632);
+ALTER TABLE ONLY issues ALTER COLUMN platform SET (pg_attver=91671632);
+ALTER TABLE ONLY issues ALTER COLUMN status SET (pg_attver=91671632);
+ALTER TABLE ONLY issues ALTER COLUMN is_regression SET (pg_attver=91671632);
+ALTER TABLE ONLY issues ALTER COLUMN regressed_at SET (pg_attver=91671632);
+ALTER TABLE ONLY issues ALTER COLUMN resolved_at SET (pg_attver=91671632);
+ALTER TABLE ONLY issues ALTER COLUMN resolved_in_release SET (pg_attver=91671632);
+ALTER TABLE ONLY issues ALTER COLUMN muted_until SET (pg_attver=91671632);
+ALTER TABLE ONLY issues ALTER COLUMN assigned_user_id SET (pg_attver=91671632);
+ALTER TABLE ONLY issues ALTER COLUMN first_seen SET (pg_attver=91671632);
+ALTER TABLE ONLY issues ALTER COLUMN last_seen SET (pg_attver=91671632);
+ALTER TABLE ONLY issues ALTER COLUMN times_seen SET (pg_attver=91671632);
+ALTER TABLE ONLY issues ALTER COLUMN users_seen SET (pg_attver=91671632);
+ALTER TABLE ONLY issues ALTER COLUMN first_release SET (pg_attver=91671632);
+ALTER TABLE ONLY issues ALTER COLUMN last_release SET (pg_attver=91671632);
+ALTER TABLE ONLY issues ALTER COLUMN created_at SET (pg_attver=91671632);
+ALTER TABLE ONLY issues ALTER COLUMN updated_at SET (pg_attver=91671632);
 
 CREATE SEQUENCE issues_id_seq
     START WITH 1
@@ -335,16 +337,16 @@ CREATE TABLE job_batches (
     created_at integer NOT NULL,
     finished_at integer
 );
-ALTER TABLE ONLY job_batches ALTER COLUMN id SET (pg_attver=31065160);
-ALTER TABLE ONLY job_batches ALTER COLUMN name SET (pg_attver=31065160);
-ALTER TABLE ONLY job_batches ALTER COLUMN total_jobs SET (pg_attver=31065160);
-ALTER TABLE ONLY job_batches ALTER COLUMN pending_jobs SET (pg_attver=31065160);
-ALTER TABLE ONLY job_batches ALTER COLUMN failed_jobs SET (pg_attver=31065160);
-ALTER TABLE ONLY job_batches ALTER COLUMN failed_job_ids SET (pg_attver=31065160);
-ALTER TABLE ONLY job_batches ALTER COLUMN options SET (pg_attver=31065160);
-ALTER TABLE ONLY job_batches ALTER COLUMN cancelled_at SET (pg_attver=31065160);
-ALTER TABLE ONLY job_batches ALTER COLUMN created_at SET (pg_attver=31065160);
-ALTER TABLE ONLY job_batches ALTER COLUMN finished_at SET (pg_attver=31065160);
+ALTER TABLE ONLY job_batches ALTER COLUMN id SET (pg_attver=91357944);
+ALTER TABLE ONLY job_batches ALTER COLUMN name SET (pg_attver=91357944);
+ALTER TABLE ONLY job_batches ALTER COLUMN total_jobs SET (pg_attver=91357944);
+ALTER TABLE ONLY job_batches ALTER COLUMN pending_jobs SET (pg_attver=91357944);
+ALTER TABLE ONLY job_batches ALTER COLUMN failed_jobs SET (pg_attver=91357944);
+ALTER TABLE ONLY job_batches ALTER COLUMN failed_job_ids SET (pg_attver=91357944);
+ALTER TABLE ONLY job_batches ALTER COLUMN options SET (pg_attver=91357944);
+ALTER TABLE ONLY job_batches ALTER COLUMN cancelled_at SET (pg_attver=91357944);
+ALTER TABLE ONLY job_batches ALTER COLUMN created_at SET (pg_attver=91357944);
+ALTER TABLE ONLY job_batches ALTER COLUMN finished_at SET (pg_attver=91357944);
 
 CREATE TABLE jobs (
     id bigint NOT NULL,
@@ -355,13 +357,13 @@ CREATE TABLE jobs (
     available_at integer NOT NULL,
     created_at integer NOT NULL
 );
-ALTER TABLE ONLY jobs ALTER COLUMN id SET (pg_attver=31047592);
-ALTER TABLE ONLY jobs ALTER COLUMN queue SET (pg_attver=31047592);
-ALTER TABLE ONLY jobs ALTER COLUMN payload SET (pg_attver=31047592);
-ALTER TABLE ONLY jobs ALTER COLUMN attempts SET (pg_attver=31047592);
-ALTER TABLE ONLY jobs ALTER COLUMN reserved_at SET (pg_attver=31047592);
-ALTER TABLE ONLY jobs ALTER COLUMN available_at SET (pg_attver=31047592);
-ALTER TABLE ONLY jobs ALTER COLUMN created_at SET (pg_attver=31047592);
+ALTER TABLE ONLY jobs ALTER COLUMN id SET (pg_attver=91340368);
+ALTER TABLE ONLY jobs ALTER COLUMN queue SET (pg_attver=91340368);
+ALTER TABLE ONLY jobs ALTER COLUMN payload SET (pg_attver=91340368);
+ALTER TABLE ONLY jobs ALTER COLUMN attempts SET (pg_attver=91340368);
+ALTER TABLE ONLY jobs ALTER COLUMN reserved_at SET (pg_attver=91340368);
+ALTER TABLE ONLY jobs ALTER COLUMN available_at SET (pg_attver=91340368);
+ALTER TABLE ONLY jobs ALTER COLUMN created_at SET (pg_attver=91340368);
 
 CREATE SEQUENCE jobs_id_seq
     START WITH 1
@@ -377,9 +379,9 @@ CREATE TABLE migrations (
     migration character varying(255) NOT NULL,
     batch integer NOT NULL
 );
-ALTER TABLE ONLY migrations ALTER COLUMN id SET (pg_attver=30941904);
-ALTER TABLE ONLY migrations ALTER COLUMN migration SET (pg_attver=30941904);
-ALTER TABLE ONLY migrations ALTER COLUMN batch SET (pg_attver=30941904);
+ALTER TABLE ONLY migrations ALTER COLUMN id SET (pg_attver=91234664);
+ALTER TABLE ONLY migrations ALTER COLUMN migration SET (pg_attver=91234664);
+ALTER TABLE ONLY migrations ALTER COLUMN batch SET (pg_attver=91234664);
 
 CREATE SEQUENCE migrations_id_seq
     AS integer
@@ -403,16 +405,16 @@ CREATE TABLE notification_channels (
     created_at timestamp(0) without time zone,
     updated_at timestamp(0) without time zone
 );
-ALTER TABLE ONLY notification_channels ALTER COLUMN id SET (pg_attver=31526184);
-ALTER TABLE ONLY notification_channels ALTER COLUMN organization_id SET (pg_attver=31526184);
-ALTER TABLE ONLY notification_channels ALTER COLUMN type SET (pg_attver=31526184);
-ALTER TABLE ONLY notification_channels ALTER COLUMN name SET (pg_attver=31526184);
-ALTER TABLE ONLY notification_channels ALTER COLUMN config SET (pg_attver=31526184);
-ALTER TABLE ONLY notification_channels ALTER COLUMN is_active SET (pg_attver=31526184);
-ALTER TABLE ONLY notification_channels ALTER COLUMN last_error SET (pg_attver=31526184);
-ALTER TABLE ONLY notification_channels ALTER COLUMN last_error_at SET (pg_attver=31526184);
-ALTER TABLE ONLY notification_channels ALTER COLUMN created_at SET (pg_attver=31526184);
-ALTER TABLE ONLY notification_channels ALTER COLUMN updated_at SET (pg_attver=31526184);
+ALTER TABLE ONLY notification_channels ALTER COLUMN id SET (pg_attver=91819056);
+ALTER TABLE ONLY notification_channels ALTER COLUMN organization_id SET (pg_attver=91819056);
+ALTER TABLE ONLY notification_channels ALTER COLUMN type SET (pg_attver=91819056);
+ALTER TABLE ONLY notification_channels ALTER COLUMN name SET (pg_attver=91819056);
+ALTER TABLE ONLY notification_channels ALTER COLUMN config SET (pg_attver=91819056);
+ALTER TABLE ONLY notification_channels ALTER COLUMN is_active SET (pg_attver=91819056);
+ALTER TABLE ONLY notification_channels ALTER COLUMN last_error SET (pg_attver=91819056);
+ALTER TABLE ONLY notification_channels ALTER COLUMN last_error_at SET (pg_attver=91819056);
+ALTER TABLE ONLY notification_channels ALTER COLUMN created_at SET (pg_attver=91819056);
+ALTER TABLE ONLY notification_channels ALTER COLUMN updated_at SET (pg_attver=91819056);
 
 CREATE SEQUENCE notification_channels_id_seq
     START WITH 1
@@ -423,6 +425,38 @@ CREATE SEQUENCE notification_channels_id_seq
 
 ALTER SEQUENCE notification_channels_id_seq OWNED BY notification_channels.id;
 
+CREATE TABLE organization_invitations (
+    id bigint NOT NULL,
+    organization_id bigint NOT NULL,
+    email character varying(255) NOT NULL,
+    role character varying(20) DEFAULT 'member'::character varying NOT NULL,
+    token_hash character varying(64) NOT NULL,
+    invited_by_user_id bigint,
+    expires_at timestamp(0) without time zone NOT NULL,
+    accepted_at timestamp(0) without time zone,
+    created_at timestamp(0) without time zone,
+    updated_at timestamp(0) without time zone
+);
+ALTER TABLE ONLY organization_invitations ALTER COLUMN id SET (pg_attver=92028656);
+ALTER TABLE ONLY organization_invitations ALTER COLUMN organization_id SET (pg_attver=92028656);
+ALTER TABLE ONLY organization_invitations ALTER COLUMN email SET (pg_attver=92028656);
+ALTER TABLE ONLY organization_invitations ALTER COLUMN role SET (pg_attver=92028656);
+ALTER TABLE ONLY organization_invitations ALTER COLUMN token_hash SET (pg_attver=92028656);
+ALTER TABLE ONLY organization_invitations ALTER COLUMN invited_by_user_id SET (pg_attver=92028656);
+ALTER TABLE ONLY organization_invitations ALTER COLUMN expires_at SET (pg_attver=92028656);
+ALTER TABLE ONLY organization_invitations ALTER COLUMN accepted_at SET (pg_attver=92028656);
+ALTER TABLE ONLY organization_invitations ALTER COLUMN created_at SET (pg_attver=92028656);
+ALTER TABLE ONLY organization_invitations ALTER COLUMN updated_at SET (pg_attver=92028656);
+
+CREATE SEQUENCE organization_invitations_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+ALTER SEQUENCE organization_invitations_id_seq OWNED BY organization_invitations.id;
+
 CREATE TABLE organization_user (
     id bigint NOT NULL,
     organization_id bigint NOT NULL,
@@ -431,12 +465,12 @@ CREATE TABLE organization_user (
     created_at timestamp(0) without time zone,
     updated_at timestamp(0) without time zone
 );
-ALTER TABLE ONLY organization_user ALTER COLUMN id SET (pg_attver=31171432);
-ALTER TABLE ONLY organization_user ALTER COLUMN organization_id SET (pg_attver=31171432);
-ALTER TABLE ONLY organization_user ALTER COLUMN user_id SET (pg_attver=31171432);
-ALTER TABLE ONLY organization_user ALTER COLUMN role SET (pg_attver=31171432);
-ALTER TABLE ONLY organization_user ALTER COLUMN created_at SET (pg_attver=31171432);
-ALTER TABLE ONLY organization_user ALTER COLUMN updated_at SET (pg_attver=31171432);
+ALTER TABLE ONLY organization_user ALTER COLUMN id SET (pg_attver=91464240);
+ALTER TABLE ONLY organization_user ALTER COLUMN organization_id SET (pg_attver=91464240);
+ALTER TABLE ONLY organization_user ALTER COLUMN user_id SET (pg_attver=91464240);
+ALTER TABLE ONLY organization_user ALTER COLUMN role SET (pg_attver=91464240);
+ALTER TABLE ONLY organization_user ALTER COLUMN created_at SET (pg_attver=91464240);
+ALTER TABLE ONLY organization_user ALTER COLUMN updated_at SET (pg_attver=91464240);
 
 CREATE SEQUENCE organization_user_id_seq
     START WITH 1
@@ -454,11 +488,11 @@ CREATE TABLE organizations (
     created_at timestamp(0) without time zone,
     updated_at timestamp(0) without time zone
 );
-ALTER TABLE ONLY organizations ALTER COLUMN id SET (pg_attver=31149992);
-ALTER TABLE ONLY organizations ALTER COLUMN name SET (pg_attver=31149992);
-ALTER TABLE ONLY organizations ALTER COLUMN slug SET (pg_attver=31149992);
-ALTER TABLE ONLY organizations ALTER COLUMN created_at SET (pg_attver=31149992);
-ALTER TABLE ONLY organizations ALTER COLUMN updated_at SET (pg_attver=31149992);
+ALTER TABLE ONLY organizations ALTER COLUMN id SET (pg_attver=91442792);
+ALTER TABLE ONLY organizations ALTER COLUMN name SET (pg_attver=91442792);
+ALTER TABLE ONLY organizations ALTER COLUMN slug SET (pg_attver=91442792);
+ALTER TABLE ONLY organizations ALTER COLUMN created_at SET (pg_attver=91442792);
+ALTER TABLE ONLY organizations ALTER COLUMN updated_at SET (pg_attver=91442792);
 
 CREATE SEQUENCE organizations_id_seq
     START WITH 1
@@ -479,14 +513,14 @@ CREATE TABLE passkeys (
     created_at timestamp(0) without time zone,
     updated_at timestamp(0) without time zone
 );
-ALTER TABLE ONLY passkeys ALTER COLUMN id SET (pg_attver=31115688);
-ALTER TABLE ONLY passkeys ALTER COLUMN user_id SET (pg_attver=31115688);
-ALTER TABLE ONLY passkeys ALTER COLUMN name SET (pg_attver=31115688);
-ALTER TABLE ONLY passkeys ALTER COLUMN credential_id SET (pg_attver=31115688);
-ALTER TABLE ONLY passkeys ALTER COLUMN credential SET (pg_attver=31115688);
-ALTER TABLE ONLY passkeys ALTER COLUMN last_used_at SET (pg_attver=31115688);
-ALTER TABLE ONLY passkeys ALTER COLUMN created_at SET (pg_attver=31115688);
-ALTER TABLE ONLY passkeys ALTER COLUMN updated_at SET (pg_attver=31115688);
+ALTER TABLE ONLY passkeys ALTER COLUMN id SET (pg_attver=91408480);
+ALTER TABLE ONLY passkeys ALTER COLUMN user_id SET (pg_attver=91408480);
+ALTER TABLE ONLY passkeys ALTER COLUMN name SET (pg_attver=91408480);
+ALTER TABLE ONLY passkeys ALTER COLUMN credential_id SET (pg_attver=91408480);
+ALTER TABLE ONLY passkeys ALTER COLUMN credential SET (pg_attver=91408480);
+ALTER TABLE ONLY passkeys ALTER COLUMN last_used_at SET (pg_attver=91408480);
+ALTER TABLE ONLY passkeys ALTER COLUMN created_at SET (pg_attver=91408480);
+ALTER TABLE ONLY passkeys ALTER COLUMN updated_at SET (pg_attver=91408480);
 
 CREATE SEQUENCE passkeys_id_seq
     START WITH 1
@@ -502,9 +536,41 @@ CREATE TABLE password_reset_tokens (
     token character varying(255) NOT NULL,
     created_at timestamp(0) without time zone
 );
-ALTER TABLE ONLY password_reset_tokens ALTER COLUMN email SET (pg_attver=30975912);
-ALTER TABLE ONLY password_reset_tokens ALTER COLUMN token SET (pg_attver=30975912);
-ALTER TABLE ONLY password_reset_tokens ALTER COLUMN created_at SET (pg_attver=30975912);
+ALTER TABLE ONLY password_reset_tokens ALTER COLUMN email SET (pg_attver=91268688);
+ALTER TABLE ONLY password_reset_tokens ALTER COLUMN token SET (pg_attver=91268688);
+ALTER TABLE ONLY password_reset_tokens ALTER COLUMN created_at SET (pg_attver=91268688);
+
+CREATE TABLE personal_access_tokens (
+    id bigint NOT NULL,
+    tokenable_type character varying(255) NOT NULL,
+    tokenable_id bigint NOT NULL,
+    name text NOT NULL,
+    token character varying(64) NOT NULL,
+    abilities text,
+    last_used_at timestamp(0) without time zone,
+    expires_at timestamp(0) without time zone,
+    created_at timestamp(0) without time zone,
+    updated_at timestamp(0) without time zone
+);
+ALTER TABLE ONLY personal_access_tokens ALTER COLUMN id SET (pg_attver=91999280);
+ALTER TABLE ONLY personal_access_tokens ALTER COLUMN tokenable_type SET (pg_attver=91999280);
+ALTER TABLE ONLY personal_access_tokens ALTER COLUMN tokenable_id SET (pg_attver=91999280);
+ALTER TABLE ONLY personal_access_tokens ALTER COLUMN name SET (pg_attver=91999280);
+ALTER TABLE ONLY personal_access_tokens ALTER COLUMN token SET (pg_attver=91999280);
+ALTER TABLE ONLY personal_access_tokens ALTER COLUMN abilities SET (pg_attver=91999280);
+ALTER TABLE ONLY personal_access_tokens ALTER COLUMN last_used_at SET (pg_attver=91999280);
+ALTER TABLE ONLY personal_access_tokens ALTER COLUMN expires_at SET (pg_attver=91999280);
+ALTER TABLE ONLY personal_access_tokens ALTER COLUMN created_at SET (pg_attver=91999280);
+ALTER TABLE ONLY personal_access_tokens ALTER COLUMN updated_at SET (pg_attver=91999280);
+
+CREATE SEQUENCE personal_access_tokens_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+ALTER SEQUENCE personal_access_tokens_id_seq OWNED BY personal_access_tokens.id;
 
 CREATE TABLE project_keys (
     id bigint NOT NULL,
@@ -519,17 +585,17 @@ CREATE TABLE project_keys (
     created_at timestamp(0) without time zone,
     updated_at timestamp(0) without time zone
 );
-ALTER TABLE ONLY project_keys ALTER COLUMN id SET (pg_attver=31301616);
-ALTER TABLE ONLY project_keys ALTER COLUMN project_id SET (pg_attver=31301616);
-ALTER TABLE ONLY project_keys ALTER COLUMN name SET (pg_attver=31301616);
-ALTER TABLE ONLY project_keys ALTER COLUMN kind SET (pg_attver=31301616);
-ALTER TABLE ONLY project_keys ALTER COLUMN public_key SET (pg_attver=31301616);
-ALTER TABLE ONLY project_keys ALTER COLUMN scope SET (pg_attver=31301616);
-ALTER TABLE ONLY project_keys ALTER COLUMN is_active SET (pg_attver=31301616);
-ALTER TABLE ONLY project_keys ALTER COLUMN rate_limit_per_minute SET (pg_attver=31301616);
-ALTER TABLE ONLY project_keys ALTER COLUMN last_used_at SET (pg_attver=31301616);
-ALTER TABLE ONLY project_keys ALTER COLUMN created_at SET (pg_attver=31301616);
-ALTER TABLE ONLY project_keys ALTER COLUMN updated_at SET (pg_attver=31301616);
+ALTER TABLE ONLY project_keys ALTER COLUMN id SET (pg_attver=91594440);
+ALTER TABLE ONLY project_keys ALTER COLUMN project_id SET (pg_attver=91594440);
+ALTER TABLE ONLY project_keys ALTER COLUMN name SET (pg_attver=91594440);
+ALTER TABLE ONLY project_keys ALTER COLUMN kind SET (pg_attver=91594440);
+ALTER TABLE ONLY project_keys ALTER COLUMN public_key SET (pg_attver=91594440);
+ALTER TABLE ONLY project_keys ALTER COLUMN scope SET (pg_attver=91594440);
+ALTER TABLE ONLY project_keys ALTER COLUMN is_active SET (pg_attver=91594440);
+ALTER TABLE ONLY project_keys ALTER COLUMN rate_limit_per_minute SET (pg_attver=91594440);
+ALTER TABLE ONLY project_keys ALTER COLUMN last_used_at SET (pg_attver=91594440);
+ALTER TABLE ONLY project_keys ALTER COLUMN created_at SET (pg_attver=91594440);
+ALTER TABLE ONLY project_keys ALTER COLUMN updated_at SET (pg_attver=91594440);
 
 CREATE SEQUENCE project_keys_id_seq
     START WITH 1
@@ -555,19 +621,19 @@ CREATE TABLE projects (
     created_at timestamp(0) without time zone,
     updated_at timestamp(0) without time zone
 );
-ALTER TABLE ONLY projects ALTER COLUMN id SET (pg_attver=31266832);
-ALTER TABLE ONLY projects ALTER COLUMN organization_id SET (pg_attver=31266832);
-ALTER TABLE ONLY projects ALTER COLUMN team_id SET (pg_attver=31266832);
-ALTER TABLE ONLY projects ALTER COLUMN name SET (pg_attver=31266832);
-ALTER TABLE ONLY projects ALTER COLUMN slug SET (pg_attver=31266832);
-ALTER TABLE ONLY projects ALTER COLUMN platform SET (pg_attver=31266832);
-ALTER TABLE ONLY projects ALTER COLUMN grouping_version SET (pg_attver=31266832);
-ALTER TABLE ONLY projects ALTER COLUMN scrub_defaults SET (pg_attver=31266832);
-ALTER TABLE ONLY projects ALTER COLUMN scrub_rules SET (pg_attver=31266832);
-ALTER TABLE ONLY projects ALTER COLUMN rate_limit_per_minute SET (pg_attver=31266832);
-ALTER TABLE ONLY projects ALTER COLUMN event_retention_days SET (pg_attver=31266832);
-ALTER TABLE ONLY projects ALTER COLUMN created_at SET (pg_attver=31266832);
-ALTER TABLE ONLY projects ALTER COLUMN updated_at SET (pg_attver=31266832);
+ALTER TABLE ONLY projects ALTER COLUMN id SET (pg_attver=91559648);
+ALTER TABLE ONLY projects ALTER COLUMN organization_id SET (pg_attver=91559648);
+ALTER TABLE ONLY projects ALTER COLUMN team_id SET (pg_attver=91559648);
+ALTER TABLE ONLY projects ALTER COLUMN name SET (pg_attver=91559648);
+ALTER TABLE ONLY projects ALTER COLUMN slug SET (pg_attver=91559648);
+ALTER TABLE ONLY projects ALTER COLUMN platform SET (pg_attver=91559648);
+ALTER TABLE ONLY projects ALTER COLUMN grouping_version SET (pg_attver=91559648);
+ALTER TABLE ONLY projects ALTER COLUMN scrub_defaults SET (pg_attver=91559648);
+ALTER TABLE ONLY projects ALTER COLUMN scrub_rules SET (pg_attver=91559648);
+ALTER TABLE ONLY projects ALTER COLUMN rate_limit_per_minute SET (pg_attver=91559648);
+ALTER TABLE ONLY projects ALTER COLUMN event_retention_days SET (pg_attver=91559648);
+ALTER TABLE ONLY projects ALTER COLUMN created_at SET (pg_attver=91559648);
+ALTER TABLE ONLY projects ALTER COLUMN updated_at SET (pg_attver=91559648);
 
 CREATE SEQUENCE projects_id_seq
     START WITH 1
@@ -586,12 +652,12 @@ CREATE TABLE releases (
     created_at timestamp(0) without time zone,
     updated_at timestamp(0) without time zone
 );
-ALTER TABLE ONLY releases ALTER COLUMN id SET (pg_attver=31327520);
-ALTER TABLE ONLY releases ALTER COLUMN project_id SET (pg_attver=31327520);
-ALTER TABLE ONLY releases ALTER COLUMN version SET (pg_attver=31327520);
-ALTER TABLE ONLY releases ALTER COLUMN released_at SET (pg_attver=31327520);
-ALTER TABLE ONLY releases ALTER COLUMN created_at SET (pg_attver=31327520);
-ALTER TABLE ONLY releases ALTER COLUMN updated_at SET (pg_attver=31327520);
+ALTER TABLE ONLY releases ALTER COLUMN id SET (pg_attver=91620352);
+ALTER TABLE ONLY releases ALTER COLUMN project_id SET (pg_attver=91620352);
+ALTER TABLE ONLY releases ALTER COLUMN version SET (pg_attver=91620352);
+ALTER TABLE ONLY releases ALTER COLUMN released_at SET (pg_attver=91620352);
+ALTER TABLE ONLY releases ALTER COLUMN created_at SET (pg_attver=91620352);
+ALTER TABLE ONLY releases ALTER COLUMN updated_at SET (pg_attver=91620352);
 
 CREATE SEQUENCE releases_id_seq
     START WITH 1
@@ -610,12 +676,12 @@ CREATE TABLE sessions (
     payload text NOT NULL,
     last_activity integer NOT NULL
 );
-ALTER TABLE ONLY sessions ALTER COLUMN id SET (pg_attver=30988800);
-ALTER TABLE ONLY sessions ALTER COLUMN user_id SET (pg_attver=30988800);
-ALTER TABLE ONLY sessions ALTER COLUMN ip_address SET (pg_attver=30988800);
-ALTER TABLE ONLY sessions ALTER COLUMN user_agent SET (pg_attver=30988800);
-ALTER TABLE ONLY sessions ALTER COLUMN payload SET (pg_attver=30988800);
-ALTER TABLE ONLY sessions ALTER COLUMN last_activity SET (pg_attver=30988800);
+ALTER TABLE ONLY sessions ALTER COLUMN id SET (pg_attver=91281576);
+ALTER TABLE ONLY sessions ALTER COLUMN user_id SET (pg_attver=91281576);
+ALTER TABLE ONLY sessions ALTER COLUMN ip_address SET (pg_attver=91281576);
+ALTER TABLE ONLY sessions ALTER COLUMN user_agent SET (pg_attver=91281576);
+ALTER TABLE ONLY sessions ALTER COLUMN payload SET (pg_attver=91281576);
+ALTER TABLE ONLY sessions ALTER COLUMN last_activity SET (pg_attver=91281576);
 
 CREATE TABLE team_user (
     id bigint NOT NULL,
@@ -624,11 +690,11 @@ CREATE TABLE team_user (
     created_at timestamp(0) without time zone,
     updated_at timestamp(0) without time zone
 );
-ALTER TABLE ONLY team_user ALTER COLUMN id SET (pg_attver=31228936);
-ALTER TABLE ONLY team_user ALTER COLUMN team_id SET (pg_attver=31228936);
-ALTER TABLE ONLY team_user ALTER COLUMN user_id SET (pg_attver=31228936);
-ALTER TABLE ONLY team_user ALTER COLUMN created_at SET (pg_attver=31228936);
-ALTER TABLE ONLY team_user ALTER COLUMN updated_at SET (pg_attver=31228936);
+ALTER TABLE ONLY team_user ALTER COLUMN id SET (pg_attver=91521752);
+ALTER TABLE ONLY team_user ALTER COLUMN team_id SET (pg_attver=91521752);
+ALTER TABLE ONLY team_user ALTER COLUMN user_id SET (pg_attver=91521752);
+ALTER TABLE ONLY team_user ALTER COLUMN created_at SET (pg_attver=91521752);
+ALTER TABLE ONLY team_user ALTER COLUMN updated_at SET (pg_attver=91521752);
 
 CREATE SEQUENCE team_user_id_seq
     START WITH 1
@@ -647,12 +713,12 @@ CREATE TABLE teams (
     created_at timestamp(0) without time zone,
     updated_at timestamp(0) without time zone
 );
-ALTER TABLE ONLY teams ALTER COLUMN id SET (pg_attver=31203176);
-ALTER TABLE ONLY teams ALTER COLUMN organization_id SET (pg_attver=31203176);
-ALTER TABLE ONLY teams ALTER COLUMN name SET (pg_attver=31203176);
-ALTER TABLE ONLY teams ALTER COLUMN slug SET (pg_attver=31203176);
-ALTER TABLE ONLY teams ALTER COLUMN created_at SET (pg_attver=31203176);
-ALTER TABLE ONLY teams ALTER COLUMN updated_at SET (pg_attver=31203176);
+ALTER TABLE ONLY teams ALTER COLUMN id SET (pg_attver=91495992);
+ALTER TABLE ONLY teams ALTER COLUMN organization_id SET (pg_attver=91495992);
+ALTER TABLE ONLY teams ALTER COLUMN name SET (pg_attver=91495992);
+ALTER TABLE ONLY teams ALTER COLUMN slug SET (pg_attver=91495992);
+ALTER TABLE ONLY teams ALTER COLUMN created_at SET (pg_attver=91495992);
+ALTER TABLE ONLY teams ALTER COLUMN updated_at SET (pg_attver=91495992);
 
 CREATE SEQUENCE teams_id_seq
     START WITH 1
@@ -677,18 +743,18 @@ CREATE TABLE users (
     two_factor_recovery_codes text,
     two_factor_confirmed_at timestamp(0) without time zone
 );
-ALTER TABLE ONLY users ALTER COLUMN id SET (pg_attver=30956680);
-ALTER TABLE ONLY users ALTER COLUMN name SET (pg_attver=30956680);
-ALTER TABLE ONLY users ALTER COLUMN email SET (pg_attver=30956680);
-ALTER TABLE ONLY users ALTER COLUMN email_verified_at SET (pg_attver=30956680);
-ALTER TABLE ONLY users ALTER COLUMN password SET (pg_attver=30956680);
-ALTER TABLE ONLY users ALTER COLUMN is_owner SET (pg_attver=30956680);
-ALTER TABLE ONLY users ALTER COLUMN remember_token SET (pg_attver=30956680);
-ALTER TABLE ONLY users ALTER COLUMN created_at SET (pg_attver=30956680);
-ALTER TABLE ONLY users ALTER COLUMN updated_at SET (pg_attver=30956680);
-ALTER TABLE ONLY users ALTER COLUMN two_factor_secret SET (pg_attver=31142480);
-ALTER TABLE ONLY users ALTER COLUMN two_factor_recovery_codes SET (pg_attver=31142928);
-ALTER TABLE ONLY users ALTER COLUMN two_factor_confirmed_at SET (pg_attver=31143384);
+ALTER TABLE ONLY users ALTER COLUMN id SET (pg_attver=91249448);
+ALTER TABLE ONLY users ALTER COLUMN name SET (pg_attver=91249448);
+ALTER TABLE ONLY users ALTER COLUMN email SET (pg_attver=91249448);
+ALTER TABLE ONLY users ALTER COLUMN email_verified_at SET (pg_attver=91249448);
+ALTER TABLE ONLY users ALTER COLUMN password SET (pg_attver=91249448);
+ALTER TABLE ONLY users ALTER COLUMN is_owner SET (pg_attver=91249448);
+ALTER TABLE ONLY users ALTER COLUMN remember_token SET (pg_attver=91249448);
+ALTER TABLE ONLY users ALTER COLUMN created_at SET (pg_attver=91249448);
+ALTER TABLE ONLY users ALTER COLUMN updated_at SET (pg_attver=91249448);
+ALTER TABLE ONLY users ALTER COLUMN two_factor_secret SET (pg_attver=91435280);
+ALTER TABLE ONLY users ALTER COLUMN two_factor_recovery_codes SET (pg_attver=91435728);
+ALTER TABLE ONLY users ALTER COLUMN two_factor_confirmed_at SET (pg_attver=91436184);
 
 CREATE SEQUENCE users_id_seq
     START WITH 1
@@ -723,11 +789,15 @@ ALTER TABLE ONLY migrations ALTER COLUMN id SET DEFAULT nextval('migrations_id_s
 
 ALTER TABLE ONLY notification_channels ALTER COLUMN id SET DEFAULT nextval('notification_channels_id_seq'::regclass);
 
+ALTER TABLE ONLY organization_invitations ALTER COLUMN id SET DEFAULT nextval('organization_invitations_id_seq'::regclass);
+
 ALTER TABLE ONLY organization_user ALTER COLUMN id SET DEFAULT nextval('organization_user_id_seq'::regclass);
 
 ALTER TABLE ONLY organizations ALTER COLUMN id SET DEFAULT nextval('organizations_id_seq'::regclass);
 
 ALTER TABLE ONLY passkeys ALTER COLUMN id SET DEFAULT nextval('passkeys_id_seq'::regclass);
+
+ALTER TABLE ONLY personal_access_tokens ALTER COLUMN id SET DEFAULT nextval('personal_access_tokens_id_seq'::regclass);
 
 ALTER TABLE ONLY project_keys ALTER COLUMN id SET DEFAULT nextval('project_keys_id_seq'::regclass);
 
@@ -804,6 +874,12 @@ ALTER TABLE ONLY migrations
 ALTER TABLE ONLY notification_channels
     ADD CONSTRAINT notification_channels_pkey PRIMARY KEY (id);
 
+ALTER TABLE ONLY organization_invitations
+    ADD CONSTRAINT organization_invitations_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY organization_invitations
+    ADD CONSTRAINT organization_invitations_token_hash_unique UNIQUE (token_hash);
+
 ALTER TABLE ONLY organization_user
     ADD CONSTRAINT organization_user_organization_id_user_id_unique UNIQUE (organization_id, user_id);
 
@@ -824,6 +900,12 @@ ALTER TABLE ONLY passkeys
 
 ALTER TABLE ONLY password_reset_tokens
     ADD CONSTRAINT password_reset_tokens_pkey PRIMARY KEY (email);
+
+ALTER TABLE ONLY personal_access_tokens
+    ADD CONSTRAINT personal_access_tokens_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY personal_access_tokens
+    ADD CONSTRAINT personal_access_tokens_token_unique UNIQUE (token);
 
 ALTER TABLE ONLY project_keys
     ADD CONSTRAINT project_keys_pkey PRIMARY KEY (id);
@@ -906,9 +988,15 @@ CREATE INDEX jobs_queue_index ON jobs USING btree (queue);
 
 CREATE INDEX notification_channels_organization_id_index ON notification_channels USING btree (organization_id);
 
+CREATE INDEX organization_invitations_organization_id_email_index ON organization_invitations USING btree (organization_id, email);
+
 CREATE INDEX organization_user_user_id_index ON organization_user USING btree (user_id);
 
 CREATE INDEX passkeys_user_id_index ON passkeys USING btree (user_id);
+
+CREATE INDEX personal_access_tokens_expires_at_index ON personal_access_tokens USING btree (expires_at);
+
+CREATE INDEX personal_access_tokens_tokenable_type_tokenable_id_index ON personal_access_tokens USING btree (tokenable_type, tokenable_id);
 
 CREATE INDEX project_keys_project_id_index ON project_keys USING btree (project_id);
 
@@ -970,6 +1058,12 @@ ALTER TABLE ONLY issues
 
 ALTER TABLE ONLY notification_channels
     ADD CONSTRAINT notification_channels_organization_id_foreign FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY organization_invitations
+    ADD CONSTRAINT organization_invitations_invited_by_user_id_foreign FOREIGN KEY (invited_by_user_id) REFERENCES users(id) ON DELETE SET NULL;
+
+ALTER TABLE ONLY organization_invitations
+    ADD CONSTRAINT organization_invitations_organization_id_foreign FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY organization_user
     ADD CONSTRAINT organization_user_organization_id_foreign FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE;
