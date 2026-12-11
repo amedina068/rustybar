@@ -1,0 +1,112 @@
+<?php
+
+namespace App\Queries;
+
+use App\Enums\IssueStatus;
+use App\Enums\Level;
+use App\Models\Event;
+use App\Models\Issue;
+use App\Models\Project;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\Rule;
+
+/**
+ * The issue search of a project. The dashboard, the REST API and the MCP
+ * tools use it, so the filters are the same everywhere.
+ *
+ * The filter keys:
+ *
+ * - `status`: `unresolved` (the default), `resolved`, `muted`, or `all`.
+ * - `level`: one level or a list of levels.
+ * - `environment`, `release`: the issues with at least one event in this
+ *   environment or release.
+ * - `query`: text in the title or the culprit. The case does not matter.
+ * - `sort`: `last_seen` (the default), `first_seen`, `events`, or `users`.
+ *   The order is always descending.
+ *
+ * An empty value is no filter. A bad value throws a ValidationException.
+ */
+final class IssueSearch
+{
+    public const STATUSES = ['unresolved', 'resolved', 'muted', 'all'];
+
+    public const SORTS = [
+        'last_seen' => 'last_seen',
+        'first_seen' => 'first_seen',
+        'events' => 'times_seen',
+        'users' => 'users_seen',
+    ];
+
+    /**
+     * @param  array<string, mixed>  $filters
+     * @return Builder<Issue>
+     */
+    public static function make(Project $project, array $filters): Builder
+    {
+        $filters = self::validate($filters);
+
+        $query = Issue::query()->where('issues.project_id', $project->id);
+
+        $status = $filters['status'] ?? IssueStatus::Unresolved->value;
+
+        if ($status !== 'all') {
+            $query->where('issues.status', $status);
+        }
+
+        if (($filters['level'] ?? []) !== []) {
+            $query->whereIn('issues.level', $filters['level']);
+        }
+
+        foreach (['environment', 'release'] as $column) {
+            if (($filters[$column] ?? null) !== null) {
+                // The (project_id, environment) and (project_id, release)
+                // indexes of events serve this subquery.
+                $query->whereIn('issues.id', Event::query()
+                    ->select('issue_id')
+                    ->where('project_id', $project->id)
+                    ->where($column, $filters[$column]));
+            }
+        }
+
+        if (($filters['query'] ?? null) !== null) {
+            $pattern = '%'.addcslashes(mb_strtolower($filters['query']), '\\%_').'%';
+
+            $query->where(function (Builder $query) use ($pattern): void {
+                $query->whereRaw("lower(issues.title) like ? escape '\\'", [$pattern])
+                    ->orWhereRaw("lower(issues.culprit) like ? escape '\\'", [$pattern]);
+            });
+        }
+
+        $sort = self::SORTS[$filters['sort'] ?? 'last_seen'];
+
+        return $query->orderByDesc("issues.{$sort}")->orderByDesc('issues.id');
+    }
+
+    /**
+     * @param  array<string, mixed>  $filters
+     * @return array{status?: string, level?: list<string>, environment?: string|null, release?: string|null, query?: string|null, sort?: string}
+     */
+    private static function validate(array $filters): array
+    {
+        $filters = array_map(fn (mixed $value): mixed => is_string($value) ? (trim($value) === '' ? null : trim($value)) : $value, $filters);
+
+        if (is_string($filters['level'] ?? null)) {
+            $filters['level'] = [$filters['level']];
+        }
+
+        $validated = Validator::make($filters, [
+            'status' => ['nullable', Rule::in(self::STATUSES)],
+            'level' => ['nullable', 'array'],
+            'level.*' => [Rule::enum(Level::class)],
+            'environment' => ['nullable', 'string', 'max:64'],
+            'release' => ['nullable', 'string', 'max:200'],
+            'query' => ['nullable', 'string', 'max:200'],
+            'sort' => ['nullable', Rule::in(array_keys(self::SORTS))],
+        ])->validate();
+
+        $validated['level'] = array_values(array_unique($validated['level'] ?? []));
+
+        return array_filter($validated, fn (mixed $value): bool => $value !== null);
+    }
+}

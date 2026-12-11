@@ -18,4 +18,17 @@ return [
         'health_url' => env('RUSTYBAR_INGEST_HEALTH_URL'),
     ],
 
+    /*
+    |--------------------------------------------------------------------------
+    | The REST API
+    |--------------------------------------------------------------------------
+    |
+    | The requests that each user can send to /api/v1 in one minute.
+    |
+    */
+
+    'api' => [
+        'rate_limit' => (int) env('RUSTYBAR_API_RATE_LIMIT', 300),
+    ],
+
 ];

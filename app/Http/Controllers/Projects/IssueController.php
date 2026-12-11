@@ -1,0 +1,195 @@
+<?php
+
+namespace App\Http\Controllers\Projects;
+
+use App\Enums\IssueStatus;
+use App\Http\Controllers\Concerns\AuthorizesProjects;
+use App\Http\Controllers\Controller;
+use App\Models\Event;
+use App\Models\Issue;
+use App\Models\IssueActivity;
+use App\Models\IssueComment;
+use App\Models\Project;
+use App\Models\User;
+use App\Queries\IssueSearch;
+use App\Support\IssueCharts;
+use App\Support\IssueDetail;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
+use Illuminate\Validation\ValidationException;
+use Inertia\Inertia;
+use Inertia\Response;
+
+/**
+ * The issue list and the issue page of a project.
+ */
+class IssueController extends Controller
+{
+    use AuthorizesProjects;
+
+    public const PER_PAGE = 50;
+
+    public const ACTIVITY_LIMIT = 100;
+
+    public function index(Request $request, Project $project): Response|RedirectResponse
+    {
+        $this->ensureCanView($request, $project);
+
+        $filters = [
+            'status' => (string) $request->query('status', 'unresolved'),
+            'level' => $request->query('level'),
+            'environment' => $request->query('environment'),
+            'release' => $request->query('release'),
+            'query' => $request->query('query'),
+            'sort' => (string) $request->query('sort', 'last_seen'),
+        ];
+
+        try {
+            $issues = IssueSearch::make($project, $filters)
+                ->with('assignee:id,name')
+                ->paginate(self::PER_PAGE)
+                ->withQueryString();
+        } catch (ValidationException) {
+            // A bad value in the URL shows the default list.
+            return redirect()->route('projects.issues.index', $project);
+        }
+
+        $sparklines = IssueCharts::sparklines($issues->getCollection()->modelKeys());
+
+        return Inertia::render('issues/Index', [
+            'project' => ['id' => $project->id, 'name' => $project->name],
+            'filters' => [
+                'status' => $filters['status'],
+                'level' => is_string($filters['level']) ? $filters['level'] : '',
+                'environment' => is_string($filters['environment']) ? $filters['environment'] : '',
+                'release' => is_string($filters['release']) ? $filters['release'] : '',
+                'query' => is_string($filters['query']) ? $filters['query'] : '',
+                'sort' => $filters['sort'],
+            ],
+            'issues' => [
+                'data' => $issues->getCollection()->map(fn (Issue $issue): array => [
+                    'id' => $issue->id,
+                    'title' => $issue->title,
+                    'culprit' => $issue->culprit,
+                    'level' => $issue->level->value,
+                    'status' => $issue->status->value,
+                    'is_regression' => $issue->is_regression,
+                    'times_seen' => $issue->times_seen,
+                    'users_seen' => $issue->users_seen,
+                    'first_seen' => IssueDetail::time($issue->first_seen),
+                    'last_seen' => IssueDetail::time($issue->last_seen),
+                    'assignee' => $issue->assignee === null ? null : ['id' => $issue->assignee->id, 'name' => $issue->assignee->name],
+                    'sparkline' => $sparklines[$issue->id],
+                ])->all(),
+                'meta' => [
+                    'current_page' => $issues->currentPage(),
+                    'last_page' => $issues->lastPage(),
+                    'total' => $issues->total(),
+                    'from' => $issues->firstItem(),
+                    'to' => $issues->lastItem(),
+                    'prev_page_url' => $issues->previousPageUrl(),
+                    'next_page_url' => $issues->nextPageUrl(),
+                ],
+            ],
+            'counts' => $this->statusCounts($project),
+            'environments' => $project->environments()->where('is_hidden', false)->orderBy('name')->pluck('name')->all(),
+            'releases' => $project->releases()->orderByDesc('id')->limit(50)->pluck('version')->all(),
+            'members' => $this->members($project),
+        ]);
+    }
+
+    public function show(Request $request, Project $project, Issue $issue): Response
+    {
+        $this->ensureCanView($request, $project);
+
+        $event = null;
+
+        if (is_string($eventId = $request->query('event')) && $eventId !== '') {
+            $event = Event::query()
+                ->where('project_id', $project->id)
+                ->where('issue_id', $issue->id)
+                ->where('event_id', strtolower($eventId))
+                ->first();
+
+            abort_if($event === null, 404);
+        }
+
+        return Inertia::render('issues/Show', [
+            'project' => ['id' => $project->id, 'name' => $project->name],
+            'detail' => IssueDetail::for($issue, $event),
+            'chart' => IssueCharts::forIssue($issue->id),
+            'activity' => $this->activity($issue),
+            'members' => $this->members($project),
+            'can' => ['update' => Gate::allows('update', $issue)],
+        ]);
+    }
+
+    /**
+     * @return array<string, int>
+     */
+    private function statusCounts(Project $project): array
+    {
+        $counts = DB::table('issues')
+            ->where('project_id', $project->id)
+            ->groupBy('status')
+            ->selectRaw('status, count(*) as aggregate')
+            ->pluck('aggregate', 'status');
+
+        $result = [];
+
+        foreach (IssueStatus::cases() as $status) {
+            $result[$status->value] = (int) ($counts[$status->value] ?? 0);
+        }
+
+        return $result;
+    }
+
+    /**
+     * @return list<array{id: int, name: string, email: string}>
+     */
+    private function members(Project $project): array
+    {
+        return User::query()
+            ->whereHas('organizations', fn ($query) => $query->whereKey($project->organization_id))
+            ->orderBy('name')
+            ->get(['id', 'name', 'email'])
+            ->map(fn (User $user): array => ['id' => $user->id, 'name' => $user->name, 'email' => $user->email])
+            ->all();
+    }
+
+    /**
+     * The comments and the activity of the issue in one list, newest first.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function activity(Issue $issue): array
+    {
+        $comments = $issue->comments()->with('user:id,name')->latest('id')->limit(self::ACTIVITY_LIMIT)->get()
+            ->map(fn (IssueComment $comment): array => [
+                'key' => "comment-{$comment->id}",
+                'type' => 'comment',
+                'user' => $comment->user?->name,
+                'body' => $comment->body,
+                'data' => null,
+                'created_at' => IssueDetail::time($comment->created_at),
+            ]);
+
+        $activity = $issue->activity()->with('user:id,name')->where('type', '!=', 'commented')->latest('id')->limit(self::ACTIVITY_LIMIT)->get()
+            ->map(fn (IssueActivity $row): array => [
+                'key' => "activity-{$row->id}",
+                'type' => $row->type,
+                'user' => $row->user?->name,
+                'body' => null,
+                'data' => $row->data,
+                'created_at' => IssueDetail::time($row->created_at),
+            ]);
+
+        return $comments->concat($activity)
+            ->sortByDesc('created_at')
+            ->take(self::ACTIVITY_LIMIT)
+            ->values()
+            ->all();
+    }
+}

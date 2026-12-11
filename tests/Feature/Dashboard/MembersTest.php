@@ -1,0 +1,173 @@
+<?php
+
+namespace Tests\Feature\Dashboard;
+
+use App\Models\Issue;
+use App\Models\Organization;
+use App\Models\OrganizationInvitation;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Inertia\Support\SessionKey;
+use Inertia\Testing\AssertableInertia as Assert;
+use Tests\Concerns\CreatesWorkspace;
+use Tests\TestCase;
+
+class MembersTest extends TestCase
+{
+    use CreatesWorkspace;
+    use RefreshDatabase;
+
+    public function test_the_members_page(): void
+    {
+        [$user, , $organization] = $this->workspace(Organization::ROLE_ADMIN);
+        OrganizationInvitation::factory()->for($organization)->create(['email' => 'new@example.com']);
+
+        $this->actingAs($user)->get('/members')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('members/Index')
+                ->has('members', 1)
+                ->where('members.0.role', 'admin')
+                ->where('invitations.0.email', 'new@example.com')
+                ->where('can.manage', true)
+                ->where('can.manageOwners', false));
+    }
+
+    public function test_an_admin_makes_an_invitation_link(): void
+    {
+        [$user, , $organization] = $this->workspace(Organization::ROLE_ADMIN);
+
+        $response = $this->actingAs($user)->post('/members/invitations', ['email' => 'Dev@Example.com', 'role' => 'member']);
+
+        $response->assertRedirect()->assertSessionHasNoErrors()->assertInertiaFlash('invitation.email', 'dev@example.com');
+        $invitation = OrganizationInvitation::query()->sole();
+
+        // The link holds the token, and the table holds only its hash.
+        $url = session(SessionKey::FLASH_DATA)['invitation']['url'];
+        $token = basename((string) parse_url($url, PHP_URL_PATH));
+        $this->assertSame(OrganizationInvitation::hashToken($token), $invitation->token_hash);
+        $this->get($url)->assertOk();
+        $this->assertSame('dev@example.com', $invitation->email);
+        $this->assertSame($organization->id, $invitation->organization_id);
+
+        $this->assertNotNull($invitation->token_hash);
+        $this->assertSame(64, strlen($invitation->token_hash));
+    }
+
+    public function test_an_admin_cannot_invite_an_owner(): void
+    {
+        [$user] = $this->workspace(Organization::ROLE_ADMIN);
+
+        $this->actingAs($user)->post('/members/invitations', ['email' => 'boss@example.com', 'role' => 'owner'])->assertForbidden();
+    }
+
+    public function test_a_member_cannot_invite(): void
+    {
+        [$user] = $this->workspace(Organization::ROLE_MEMBER);
+
+        $this->actingAs($user)->post('/members/invitations', ['email' => 'x@example.com', 'role' => 'member'])->assertForbidden();
+    }
+
+    public function test_a_guest_accepts_an_invitation_with_a_new_account(): void
+    {
+        [, $project, $organization] = $this->workspace();
+        OrganizationInvitation::factory()->for($organization)->withToken('the-token')->create(['email' => 'dev@example.com', 'role' => 'admin']);
+
+        $this->get('/invitations/the-token')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('auth/AcceptInvitation')
+                ->where('mode', 'new')
+                ->where('invitation.organization', 'Acme'));
+
+        $this->post('/invitations/the-token', [
+            'name' => 'Dev Example',
+            'password' => 'a-long-password',
+            'password_confirmation' => 'a-long-password',
+        ])->assertRedirect('/projects');
+
+        $user = User::query()->where('email', 'dev@example.com')->sole();
+        $this->assertAuthenticatedAs($user);
+        $this->assertSame('admin', $user->roleIn($organization));
+        $this->assertNotNull($user->email_verified_at);
+        $this->assertNotNull(OrganizationInvitation::query()->sole()->accepted_at);
+
+        // The link works one time.
+        $this->post('/logout');
+        $this->get('/invitations/the-token')->assertInertia(fn (Assert $page) => $page->where('invitation', null));
+        $this->assertSame(1, $project->organization->users()->where('email', 'dev@example.com')->count());
+    }
+
+    public function test_an_expired_or_wrong_link_does_not_work(): void
+    {
+        [, , $organization] = $this->workspace();
+        OrganizationInvitation::factory()->for($organization)->withToken('old-token')->create(['expires_at' => now()->subMinute()]);
+
+        $this->get('/invitations/old-token')->assertInertia(fn (Assert $page) => $page->where('invitation', null));
+        $this->get('/invitations/no-such-token')->assertInertia(fn (Assert $page) => $page->where('invitation', null));
+        $this->post('/invitations/old-token', ['name' => 'X', 'password' => 'a-long-password', 'password_confirmation' => 'a-long-password'])
+            ->assertSessionHasErrors('token');
+    }
+
+    public function test_a_logged_in_user_with_the_email_joins_with_one_click(): void
+    {
+        [, , $organization] = $this->workspace();
+        $other = User::factory()->create(['email' => 'dev@example.com']);
+        OrganizationInvitation::factory()->for($organization)->withToken('join-token')->create(['email' => 'dev@example.com']);
+
+        $this->actingAs($other)->get('/invitations/join-token')->assertInertia(fn (Assert $page) => $page->where('mode', 'join'));
+        $this->actingAs($other)->post('/invitations/join-token')->assertRedirect('/projects');
+
+        $this->assertSame('member', $other->roleIn($organization));
+    }
+
+    public function test_another_logged_in_user_cannot_use_the_link(): void
+    {
+        [$owner, , $organization] = $this->workspace();
+        OrganizationInvitation::factory()->for($organization)->withToken('someone-token')->create(['email' => 'dev@example.com']);
+
+        $this->actingAs($owner)->post('/invitations/someone-token')->assertSessionHasErrors('token');
+    }
+
+    public function test_change_the_role_and_remove_a_member(): void
+    {
+        [$owner, $project, $organization] = $this->workspace();
+        $member = $this->memberOf($organization);
+        $issue = Issue::factory()->for($project)->create(['assigned_user_id' => $member->id]);
+
+        $this->actingAs($owner)->patch("/members/{$member->id}", ['role' => 'admin'])->assertRedirect();
+        $this->assertSame('admin', $member->roleIn($organization));
+
+        $this->actingAs($owner)->delete("/members/{$member->id}")->assertRedirect();
+        $this->assertNull($member->roleIn($organization));
+        $this->assertNull($issue->fresh()->assigned_user_id);
+    }
+
+    public function test_the_last_owner_stays(): void
+    {
+        [$owner] = $this->workspace();
+
+        $this->actingAs($owner)->patch("/members/{$owner->id}", ['role' => 'member'])->assertSessionHasErrors('role');
+        $this->actingAs($owner)->delete("/members/{$owner->id}")->assertSessionHasErrors('role');
+    }
+
+    public function test_an_admin_cannot_change_an_owner(): void
+    {
+        [$admin, , $organization] = $this->workspace(Organization::ROLE_ADMIN);
+        $owner = $this->memberOf($organization, Organization::ROLE_OWNER);
+
+        $this->actingAs($admin)->patch("/members/{$owner->id}", ['role' => 'member'])->assertForbidden();
+        $this->actingAs($admin)->delete("/members/{$owner->id}")->assertForbidden();
+    }
+
+    public function test_revoke_an_invitation(): void
+    {
+        [$owner, , $organization] = $this->workspace();
+        $invitation = OrganizationInvitation::factory()->for($organization)->create();
+        $foreign = OrganizationInvitation::factory()->create();
+
+        $this->actingAs($owner)->delete("/members/invitations/{$foreign->id}")->assertNotFound();
+        $this->actingAs($owner)->delete("/members/invitations/{$invitation->id}")->assertRedirect();
+        $this->assertModelMissing($invitation);
+    }
+}

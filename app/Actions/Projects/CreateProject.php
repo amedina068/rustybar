@@ -12,11 +12,12 @@ use App\Models\ProjectKey;
  */
 class CreateProject
 {
-    public function handle(Organization $organization, string $name): Project
+    public function handle(Organization $organization, string $name, ?string $platform = null): Project
     {
         $project = $organization->projects()->create([
             'name' => $name,
             'slug' => Project::uniqueSlug($organization->id, $name),
+            'platform' => $platform,
         ]);
 
         $project->keys()->create([

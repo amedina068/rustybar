@@ -5,6 +5,7 @@
 #   - rustybar-ingest, the Rust server for the Sentry and Rollbar routes
 #   - the queue worker (queue:work)
 #   - the scheduler (schedule:work)
+#   - the alert dispatcher (rustybar:alerts:dispatch --loop)
 #   - Caddy with automatic HTTPS, only when APP_DOMAIN is set
 #   - the ready service, which prints the URL to open
 #
@@ -165,7 +166,7 @@ COPY --chmod=755 deploy/docker/entrypoint.d/ /etc/entrypoint.d/
 # service prints the last lines of the boot log, so it starts after the web
 # server, the ingest, the queue worker and the scheduler.
 COPY --chmod=755 deploy/docker/s6-rc.d/ /etc/s6-overlay/s6-rc.d/
-RUN for service in rustybar-ingest rustybar-queue rustybar-scheduler rustybar-caddy rustybar-ready; do \
+RUN for service in rustybar-ingest rustybar-queue rustybar-scheduler rustybar-alerts rustybar-caddy rustybar-ready; do \
         echo longrun > "/etc/s6-overlay/s6-rc.d/${service}/type" \
         && mkdir -p "/etc/s6-overlay/s6-rc.d/${service}/dependencies.d" \
         && touch "/etc/s6-overlay/s6-rc.d/${service}/dependencies.d/base" \

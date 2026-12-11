@@ -232,6 +232,7 @@ Rust reads the active threshold rules into a memory cache. The cache reloads whe
 | `threshold_count` | `integer` | `integer` | yes | Laravel | Rust reads it. Set for `threshold`. |
 | `threshold_window_minutes` | `integer` | `integer` | yes | Laravel | Rust reads it. Set for `threshold`. |
 | `environment` | `varchar` | `character varying(64)` | yes | Laravel | Rust reads it. When set, only the events of this environment count. |
+| `min_level` | `varchar` | `character varying(16)` | yes | Laravel | Rust does not read it. When set, the Laravel dispatcher matches only the issues of this level or of a more severe level. |
 | `cooldown_minutes` | `integer` | `integer` | no | Laravel | Default `60`. |
 | `is_active` | `tinyint(1)` | `boolean` | no | Laravel | Rust reads it. Default true. |
 | `last_fired_at` | `datetime` | `timestamp(0) without time zone` | yes | Laravel | The dispatcher sets it when it sends a notification. |
@@ -240,4 +241,4 @@ Rust reads the active threshold rules into a memory cache. The cache reloads whe
 
 ## Tables that only Laravel uses
 
-Rust does not read or write these tables: `users`, `organizations`, `organization_user`, `teams`, `team_user`, `notification_channels`, `alert_rule_channel`, `issue_comments`, `issue_activity`, and the Laravel tables (`sessions`, `cache`, `jobs`, `passkeys`, and the others). The migrations in `database/migrations` describe them.
+Rust does not read or write these tables: `users`, `organizations`, `organization_user`, `teams`, `team_user`, `notification_channels`, `alert_rule_channel`, `issue_comments`, `issue_activity`, `organization_invitations`, `personal_access_tokens` (the API tokens), and the Laravel tables (`sessions`, `cache`, `jobs`, `passkeys`, and the others). The migrations in `database/migrations` describe them.

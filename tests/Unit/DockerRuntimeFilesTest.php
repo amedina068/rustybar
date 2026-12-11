@@ -11,7 +11,7 @@ use Tests\TestCase;
  */
 class DockerRuntimeFilesTest extends TestCase
 {
-    private const SERVICES = ['rustybar-ingest', 'rustybar-queue', 'rustybar-scheduler', 'rustybar-caddy', 'rustybar-ready'];
+    private const SERVICES = ['rustybar-ingest', 'rustybar-queue', 'rustybar-scheduler', 'rustybar-alerts', 'rustybar-caddy', 'rustybar-ready'];
 
     private static function file(string $path): string
     {
@@ -72,6 +72,7 @@ class DockerRuntimeFilesTest extends TestCase
             'ingest' => ['rustybar-ingest', 'RUSTYBAR_INGEST'],
             'queue' => ['rustybar-queue', 'RUSTYBAR_QUEUE_WORKER'],
             'scheduler' => ['rustybar-scheduler', 'RUSTYBAR_SCHEDULER'],
+            'alerts' => ['rustybar-alerts', 'RUSTYBAR_ALERTS'],
             'caddy' => ['rustybar-caddy', 'CADDY_ENABLED'],
         ];
     }
@@ -97,6 +98,15 @@ class DockerRuntimeFilesTest extends TestCase
         foreach (self::SERVICES as $service) {
             $this->assertFileExists(dirname(__DIR__, 2)."/deploy/docker/s6-rc.d/{$service}/run");
         }
+    }
+
+    public function test_the_alerts_service_runs_the_dispatcher_in_a_loop(): void
+    {
+        $run = self::file('deploy/docker/s6-rc.d/rustybar-alerts/run');
+
+        $this->assertStringContainsString('exec php artisan rustybar:alerts:dispatch --loop --sleep=2 --max-time=3600', $run);
+        $this->assertStringContainsString('cd /var/www/html || exit 1', $run);
+        $this->assertTrue(is_executable(dirname(__DIR__, 2).'/deploy/docker/s6-rc.d/rustybar-alerts/run'));
     }
 
     public function test_the_ready_service_waits_for_the_ingest_and_prints_the_url_last(): void

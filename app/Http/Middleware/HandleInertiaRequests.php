@@ -2,6 +2,8 @@
 
 namespace App\Http\Middleware;
 
+use App\Models\Project;
+use App\Support\CurrentOrganization;
 use Illuminate\Http\Request;
 use Inertia\Middleware;
 
@@ -42,6 +44,39 @@ class HandleInertiaRequests extends Middleware
                 'user' => $request->user(),
             ],
             'sidebarOpen' => ! $request->hasCookie('sidebar_state') || $request->cookie('sidebar_state') === 'true',
+            'workspace' => fn (): ?array => $this->workspace($request),
+        ];
+    }
+
+    /**
+     * The organization, its projects and the current project, for the
+     * sidebar and the project switcher.
+     *
+     * @return array{organization: array{id: int, name: string, role: string|null}, projects: list<array{id: int, name: string, platform: string|null}>, project: array{id: int, name: string, platform: string|null}|null}|null
+     */
+    private function workspace(Request $request): ?array
+    {
+        $organization = CurrentOrganization::for($request->user());
+
+        if ($organization === null) {
+            return null;
+        }
+
+        $current = $request->route('project');
+        $current = $current instanceof Project && $current->organization_id === $organization->id ? $current : null;
+
+        return [
+            'organization' => [
+                'id' => $organization->id,
+                'name' => $organization->name,
+                'role' => $organization->getRelationValue('pivot')?->getAttribute('role'),
+            ],
+            'projects' => $organization->projects()
+                ->orderBy('name')
+                ->get(['id', 'name', 'platform'])
+                ->map(fn (Project $project): array => ['id' => $project->id, 'name' => $project->name, 'platform' => $project->platform])
+                ->all(),
+            'project' => $current === null ? null : ['id' => $current->id, 'name' => $current->name, 'platform' => $current->platform],
         ];
     }
 }
