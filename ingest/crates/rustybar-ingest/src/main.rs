@@ -5,12 +5,15 @@
 //! and exits. The exit code is 2 for a wrong setting and 1 for other errors.
 
 use std::io::IsTerminal;
+use std::net::SocketAddr;
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use ingest_db::schema::{self, EXPECTED_MIGRATION};
 use ingest_db::{Db, DbConfig};
-use rustybar_ingest::{AppState, listen_addr, router};
+use rustybar_ingest::{Settings, SystemClock, listen_addr, router, start};
 use tokio::net::TcpListener;
+use tokio::sync::watch;
 use tracing_subscriber::EnvFilter;
 
 const BAD_SETTING: u8 = 2;
@@ -41,6 +44,8 @@ async fn run() -> Result<(), (u8, String)> {
     let config = DbConfig::from_env().map_err(|error| (BAD_SETTING, error.to_string()))?;
     let addr = listen_addr(std::env::var("RUSTYBAR_INGEST_ADDR").ok())
         .map_err(|message| (BAD_SETTING, message))?;
+    let settings = Settings::from_lookup(|name| std::env::var(name).ok())
+        .map_err(|message| (BAD_SETTING, message))?;
 
     let db = Db::connect(&config).await.map_err(|error| {
         (
@@ -56,6 +61,16 @@ async fn run() -> Result<(), (u8, String)> {
         .await
         .map_err(|error| (FAILED, error.to_string()))?;
 
+    let (state, worker) = start(db.clone(), &settings, Arc::new(SystemClock))
+        .await
+        .map_err(|error| (FAILED, error.to_string()))?;
+    if state.spool().pending() > 0 {
+        tracing::info!(
+            "The spool has {} events from the last run. The worker writes them first.",
+            state.spool().pending()
+        );
+    }
+
     let listener = TcpListener::bind(addr).await.map_err(|error| {
         (
             FAILED,
@@ -64,14 +79,28 @@ async fn run() -> Result<(), (u8, String)> {
     })?;
 
     tracing::info!(
-        "rustybar-ingest listens on {addr}. The database is {}.",
-        db.driver()
+        "rustybar-ingest listens on {addr}. The database is {}. The spool is {}.",
+        db.driver(),
+        settings.spool_dir.display()
     );
 
-    axum::serve(listener, router(AppState::new(db.clone())))
-        .with_graceful_shutdown(shutdown_signal())
-        .await
-        .map_err(|error| (FAILED, format!("The HTTP server stopped: {error}.")))?;
+    let (stop, stopped) = watch::channel(false);
+    let worker_task = tokio::spawn(worker.run(stopped.clone()));
+    let background_task = tokio::spawn(state.clone().run_background(stopped));
+
+    let served = axum::serve(
+        listener,
+        router(state).into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown_signal())
+    .await;
+
+    // The worker finishes its batch. The events that it did not write stay
+    // in the spool for the next start.
+    let _ = stop.send(true);
+    let _ = worker_task.await;
+    let _ = background_task.await;
+    served.map_err(|error| (FAILED, format!("The HTTP server stopped: {error}.")))?;
 
     db.close().await;
     tracing::info!("rustybar-ingest stopped.");
