@@ -4,6 +4,7 @@ namespace Tests\Feature\Instance;
 
 use Illuminate\Support\Facades\DB;
 use PDO;
+use PHPUnit\Framework\Attributes\RequiresPhp;
 use Tests\TestCase;
 
 /**
@@ -12,6 +13,9 @@ use Tests\TestCase;
  * then returns SQLITE_BUSY at once and ignores the busy timeout. The Rust
  * worker, the queue worker and the scheduler write all the time, so the
  * app starts each SQLite transaction with BEGIN IMMEDIATE.
+ *
+ * Laravel uses the transaction mode only on PHP 8.4 or later. On PHP 8.3 it
+ * starts a DEFERRED transaction. The Docker image and CI use PHP 8.4.
  */
 class SqliteTransactionModeTest extends TestCase
 {
@@ -47,6 +51,7 @@ class SqliteTransactionModeTest extends TestCase
         $this->assertSame('IMMEDIATE', config('database.connections.sqlite.transaction_mode'));
     }
 
+    #[RequiresPhp('>=8.4')]
     public function test_a_read_then_write_transaction_survives_a_write_of_another_connection(): void
     {
         $other = new PDO('sqlite:'.$this->file);
