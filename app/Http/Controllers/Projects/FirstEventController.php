@@ -7,6 +7,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Project;
 use App\Models\ProjectKey;
 use App\Support\SdkSnippets;
+use App\Support\ServerTokens;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
@@ -14,7 +15,8 @@ use Inertia\Response;
 
 /**
  * The first-run page of a project. It shows the DSN, the Rollbar token, the
- * SDK snippets and a test command. The page polls the firstEvent prop and
+ * SDK snippets and a test command. A member who is not an owner or an
+ * admin sees a masked Rollbar server token. The page polls the firstEvent prop and
  * shows "First event received" when the first event exists.
  */
 class FirstEventController extends Controller
@@ -27,8 +29,8 @@ class FirstEventController extends Controller
 
         return Inertia::render('projects/FirstEvent', [
             'project' => fn (): array => ['id' => $project->id, 'name' => $project->name],
-            'connection' => fn (): array => $project->connectionDetails(),
-            'snippets' => fn (): array => SdkSnippets::render($this->snippetValues($project)),
+            'connection' => fn (): array => ServerTokens::connection($project, $request->user()),
+            'snippets' => fn (): array => SdkSnippets::render($this->snippetValues($project, $request)),
             'firstEvent' => fn (): ?array => $this->firstEvent($project),
         ]);
     }
@@ -36,9 +38,9 @@ class FirstEventController extends Controller
     /**
      * @return array<string, string>
      */
-    private function snippetValues(Project $project): array
+    private function snippetValues(Project $project, Request $request): array
     {
-        $connection = $project->connectionDetails();
+        $connection = ServerTokens::connection($project, $request->user());
         $dsn = (string) $connection['dsn'];
         $appUrl = rtrim((string) config('app.url'), '/');
         $serverToken = $connection['rollbar']['access_token'] ?? '<post_server_item token>';

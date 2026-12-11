@@ -9,6 +9,7 @@ use App\Models\Project;
 use App\Support\CurrentOrganization;
 use App\Support\IssueDetail;
 use App\Support\Platforms;
+use App\Support\ServerTokens;
 use Dedoc\Scramble\Attributes\Group;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -43,13 +44,15 @@ class ProjectController extends Controller
      * Returns the project with the values that an SDK needs: the Sentry DSN,
      * and the Rollbar server token with two URLs. `rollbar.endpoint` is for
      * rollbar-php, rollbar-laravel and pyrollbar. `rollbar.item_url` is for
-     * rollbar.js.
+     * rollbar.js. Only an owner or an admin with a projects:write token gets
+     * the server token. Other callers get a masked value, and
+     * `rollbar.access_token_masked` is true.
      */
     public function show(Request $request, Project $project): JsonResponse
     {
         $this->viewableProject($request, $project);
 
-        return response()->json(['data' => self::project($project) + ['connection' => $project->connectionDetails()]]);
+        return response()->json(['data' => self::project($project) + ['connection' => ServerTokens::connection($project, $request->user())]]);
     }
 
     /**
@@ -71,7 +74,7 @@ class ProjectController extends Controller
 
         $project = $createProject->handle($organization, trim($input['name']), $input['platform'] ?? null);
 
-        return response()->json(['data' => self::project($project) + ['connection' => $project->connectionDetails()]], 201);
+        return response()->json(['data' => self::project($project) + ['connection' => ServerTokens::connection($project, $request->user())]], 201);
     }
 
     /**

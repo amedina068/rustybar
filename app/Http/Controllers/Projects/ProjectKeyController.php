@@ -7,6 +7,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Project;
 use App\Models\ProjectKey;
 use App\Support\IssueDetail;
+use App\Support\ServerTokens;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
@@ -25,6 +26,7 @@ class ProjectKeyController extends Controller
     public function index(Request $request, Project $project): Response
     {
         $this->ensureCanView($request, $project);
+        $visible = ServerTokens::visibleTo($request->user(), $project);
 
         return Inertia::render('projects/Keys', [
             'project' => ['id' => $project->id, 'name' => $project->name],
@@ -32,7 +34,9 @@ class ProjectKeyController extends Controller
                 'id' => $key->id,
                 'name' => $key->name,
                 'kind' => $key->kind,
-                'public_key' => $key->public_key,
+                // A member sees a masked post_server_item token.
+                'public_key' => ServerTokens::hides($key, $visible) ? (string) ServerTokens::mask($key->public_key) : $key->public_key,
+                'masked' => ServerTokens::hides($key, $visible),
                 'scope' => $key->scope,
                 'is_active' => $key->is_active,
                 'rate_limit_per_minute' => $key->rate_limit_per_minute,

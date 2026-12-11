@@ -57,10 +57,11 @@ The Rust ingest accepts the events of the Sentry and Rollbar SDKs. Call
 `create-project` makes a new project with its keys.
 
 A destructive tool (`revoke-api-token`, `retry-failed-jobs`) returns a preview first
-and changes nothing. Show the preview to the human. Call the tool again with
-`confirm: true` only after the human agrees.
+and changes nothing. A tool that makes a secret (`create-api-token`, `invite-user`)
+also returns a preview first. Show the preview to the human. Call the tool again
+with `confirm: true` only after the human agrees.
 
-`create-api-token` creates product tokens only. These actions are not tools. They
+`create-api-token` creates product tokens only. A token expires in 90 days by default. These actions are not tools. They
 stay on the command line of the server: create the owner, promote or demote a user,
 rotate keys, revoke all tokens and delete data.
 MARKDOWN;

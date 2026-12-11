@@ -28,11 +28,24 @@ class AlertMail extends Mailable
         return new Content(
             markdown: 'mail.alert',
             with: [
-                'headline' => $this->alert->headline(),
-                'summary' => $this->alert->summary(),
-                'facts' => $this->alert->facts(),
+                'headline' => self::markdownText($this->alert->headline()),
+                'summary' => self::markdownText($this->alert->summary()),
+                'facts' => array_map(self::markdownText(...), $this->alert->facts()),
                 'url' => $this->alert->url(),
             ],
         );
+    }
+
+    /**
+     * Makes event text safe for the markdown template. The text comes from
+     * the monitored app. Blade escapes the HTML characters. This method puts
+     * a backslash before each markdown character, and makes each line break
+     * a space, so the text cannot make a link, a heading or a table cell.
+     */
+    public static function markdownText(string $text): string
+    {
+        $text = trim((string) preg_replace('/\s+/u', ' ', $text));
+
+        return (string) preg_replace('/([\\\\`*_{}\[\]()#+\-.!|~:])/', '\\\\$1', $text);
     }
 }

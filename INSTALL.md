@@ -58,7 +58,8 @@ curl -fsSL https://raw.githubusercontent.com/amedina068/rustybar/main/install.sh
 
 - Exit code `0`: the app answers on `/up`. Go to step 4.
 - Exit code `1`: stderr has an `Error:` line and a `Fix:` line. Do the fix, then run the command again.
-- The installer writes a log to `/tmp/rustybar-install.log`. Read it if the `Fix:` line is not enough.
+- The installer writes a log with mode 600 to `~/.local/state/rustybar/` and prints its path in the `Log:` line. Read it if the `Fix:` line is not enough. The log never holds the setup URL.
+- In localhost mode, the container listens on `127.0.0.1:8080` of the server only. In domain mode, it listens on the ports 80 and 443 of all interfaces.
 - To see each command before it runs, add `--dry-run`.
 
 You can run the installer again. It replaces the container and keeps the volume.

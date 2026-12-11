@@ -166,7 +166,7 @@ Each table has an Eloquent model in `app/Models`. `OrganizationInvitation` holds
 
 | Class | Role |
 |-------|------|
-| `InstanceSetup` | The first-run state. Setup is necessary while the `users` table is empty. The setup token is an HMAC of `APP_KEY`, so the instance stores no token. |
+| `InstanceSetup` | The first-run state. Setup is necessary while the `users` table is empty. The setup token is an HMAC of `APP_KEY` and a random nonce in `/data/.secrets/setup_nonce` (mode 600). The boot script runs `rustybar:setup-url --rotate` on each start, so a setup URL from an old log stops working. |
 | `Instance\LoginLink` | A one-time signed login URL (15 minutes) with a nonce in the cache. `rustybar:install` returns it. |
 | `RuntimeDefaults` | Derives `APP_URL` (`APP_URL`, then `https://APP_DOMAIN`, then `http://localhost:8080`), the app key (`APP_KEY`, then `APP_KEY_FILE`) and the secure cookie flag. |
 | `SdkSnippets` | Reads `resources/data/sdk-snippets.json` and replaces the placeholders with the values of a project. It also makes the README block. |

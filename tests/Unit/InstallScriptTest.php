@@ -35,6 +35,9 @@ class InstallScriptTest extends TestCase
                 "info --format {{.ServerVersion}}") echo "27.3.1" ;;
                 "compose version --short") echo "2.29.7" ;;
                 "container inspect "* | "image inspect "*) exit 1 ;;
+                "inspect -f {{.State.Running}} "*) echo "${FAKE_RUNNING:-true}" ;;
+                "exec "*"rustybar:setup-url"*) echo "http://localhost:8080/setup?token=0123456789abcdef0123456789abcdef" ;;
+                "logs "*) echo "→ Open http://localhost:8080/setup?token=0123456789abcdef0123456789abcdef" ;;
                 *) exit 0 ;;
             esac
             SH);
@@ -97,7 +100,7 @@ class InstallScriptTest extends TestCase
         $this->assertStringContainsString('$ docker pull ghcr.io/amedina068/rustybar:latest', $output);
         $this->assertStringContainsString('$ docker volume create rustybar', $output);
         $this->assertStringContainsString(
-            '$ docker run -d --name rustybar --restart unless-stopped -p 48360:8080 -v rustybar:/data -e APP_URL=http://localhost:48360 ghcr.io/amedina068/rustybar:latest',
+            '$ docker run -d --name rustybar --restart unless-stopped -p 127.0.0.1:48360:8080 -v rustybar:/data -e APP_URL=http://localhost:48360 ghcr.io/amedina068/rustybar:latest',
             $output,
         );
         $this->assertStringContainsString('Dry run complete. The script changed nothing.', $output);
@@ -125,6 +128,62 @@ class InstallScriptTest extends TestCase
         $this->assertStringContainsString('App:        https://errors.example.com', $output);
     }
 
+    public function test_the_default_log_is_private_and_has_a_random_name(): void
+    {
+        $state = $this->temp.'/state';
+
+        $process = $this->install(['--dry-run', '--non-interactive'], ['RUSTYBAR_LOG_FILE' => '', 'XDG_STATE_HOME' => $state]);
+
+        $this->assertSame(0, $process->getExitCode(), $process->getOutput().$process->getErrorOutput());
+        $logs = glob($state.'/rustybar/install-*') ?: [];
+        $this->assertCount(1, $logs);
+        $this->assertMatchesRegularExpression('#/install-[A-Za-z0-9]{8}$#', $logs[0]);
+        $this->assertSame('600', decoct(fileperms($logs[0]) & 0777));
+        $this->assertSame('700', decoct(fileperms($state.'/rustybar') & 0777));
+        $this->assertStringContainsString($logs[0], $process->getOutput());
+    }
+
+    public function test_a_log_file_that_is_a_symlink_is_refused(): void
+    {
+        file_put_contents($this->temp.'/target', "keep\n");
+        symlink($this->temp.'/target', $this->temp.'/link.log');
+
+        $process = $this->install(['--dry-run', '--non-interactive'], ['RUSTYBAR_LOG_FILE' => $this->temp.'/link.log']);
+
+        $this->assertSame(1, $process->getExitCode());
+        $this->assertStringContainsString('symbolic link', $process->getErrorOutput());
+        $this->assertSame("keep\n", file_get_contents($this->temp.'/target'));
+        $this->assertSame([], $this->dockerCalls());
+    }
+
+    public function test_a_given_log_file_gets_mode_600(): void
+    {
+        $process = $this->install(['--dry-run', '--non-interactive']);
+
+        $this->assertSame(0, $process->getExitCode());
+        $this->assertSame('600', decoct(fileperms($this->temp.'/install.log') & 0777));
+    }
+
+    public function test_the_setup_url_goes_to_the_terminal_and_never_to_the_log(): void
+    {
+        $process = $this->install(['--non-interactive'], ['RUSTYBAR_WAIT_SECONDS' => '5']);
+
+        $this->assertSame(0, $process->getExitCode(), $process->getOutput().$process->getErrorOutput());
+        $this->assertStringContainsString('Setup URL:  http://localhost:48360/setup?token=0123456789abcdef0123456789abcdef', $process->getOutput());
+        $this->assertStringContainsString('docker run -d --name rustybar --restart unless-stopped -p 127.0.0.1:48360:8080', (string) file_get_contents($this->temp.'/install.log'));
+        $this->assertStringNotContainsString('0123456789abcdef0123456789abcdef', (string) file_get_contents($this->temp.'/install.log'));
+    }
+
+    public function test_the_container_log_in_the_install_log_has_no_setup_token(): void
+    {
+        $process = $this->install(['--non-interactive'], ['FAKE_RUNNING' => 'false', 'RUSTYBAR_WAIT_SECONDS' => '5']);
+
+        $this->assertSame(1, $process->getExitCode());
+        $log = (string) file_get_contents($this->temp.'/install.log');
+        $this->assertStringContainsString('/setup?token=<hidden>', $log);
+        $this->assertStringNotContainsString('0123456789abcdef0123456789abcdef', $log);
+    }
+
     public function test_the_image_variables_change_the_image_and_the_names(): void
     {
         $process = $this->install(['--dry-run', '--non-interactive'], [
@@ -136,7 +195,7 @@ class InstallScriptTest extends TestCase
 
         $this->assertSame(0, $process->getExitCode());
         $this->assertStringContainsString(
-            '$ docker run -d --name errors --restart unless-stopped -p 48360:8080 -v errors-data:/data -e APP_URL=http://localhost:48360 registry.example.com/rustybar:v0.1.0',
+            '$ docker run -d --name errors --restart unless-stopped -p 127.0.0.1:48360:8080 -v errors-data:/data -e APP_URL=http://localhost:48360 registry.example.com/rustybar:v0.1.0',
             $process->getOutput(),
         );
     }

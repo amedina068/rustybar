@@ -8,6 +8,7 @@ use App\Models\Organization;
 use App\Models\Project;
 use App\Models\ProjectKey;
 use App\Models\User;
+use App\Support\ServerTokens;
 use Illuminate\Support\Carbon;
 use InvalidArgumentException;
 
@@ -116,17 +117,19 @@ class Projects
 
     /**
      * The fields of a project that an agent needs, with the values that an
-     * SDK needs.
+     * SDK needs. With a viewer, the Rollbar server token is masked when the
+     * viewer cannot see it (ServerTokens). The CLI and the instance-admin
+     * server give no viewer.
      *
      * @return array<string, mixed>
      */
-    public static function describe(Project $project): array
+    public static function describe(Project $project, ?User $viewer = null): array
     {
         $organization = $project->organization;
         $lastSeen = $project->issues()->max('last_seen');
 
         return [
-            ...self::sdk($project),
+            ...($viewer === null ? self::sdk($project) : ServerTokens::connection($project, $viewer)),
             'platform' => $project->platform,
             'organization' => $organization ? ['id' => $organization->id, 'name' => $organization->name, 'slug' => $organization->slug] : null,
             'unresolved_issues' => $project->issues()->where('status', IssueStatus::Unresolved)->count(),

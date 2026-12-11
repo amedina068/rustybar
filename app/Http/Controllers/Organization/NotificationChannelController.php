@@ -120,7 +120,7 @@ class NotificationChannelController extends Controller
         try {
             ChannelSenders::deliver($channel, AlertMessage::test($channel));
         } catch (Throwable $exception) {
-            Inertia::flash('toast', ['type' => 'error', 'message' => 'The test failed: '.Str::limit($exception->getMessage(), 200)]);
+            Inertia::flash('toast', ['type' => 'error', 'message' => 'The test failed: '.Str::limit(ChannelSenders::safeMessage($exception), 300)]);
 
             return back();
         }

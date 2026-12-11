@@ -1,3 +1,4 @@
+{{-- AlertMail escapes the markdown characters of the event text. --}}
 <x-mail::message>
 # {{ $headline }}
 
@@ -8,7 +9,7 @@
 | | |
 |:--|:--|
 @foreach ($facts as $label => $value)
-| {{ $label }} | `{{ $value }}` |
+| {{ $label }} | {{ $value }} |
 @endforeach
 </x-mail::table>
 @endif
