@@ -1,0 +1,406 @@
+# The normalized event model
+
+This document is the contract for the event JSON in `events.payload`. The Rust ingest writes it. Laravel reads it. The model is a subset of the [Sentry event payload](https://develop.sentry.dev/sdk/data-model/event-payloads/), with the same field names. A Rollbar item becomes the same model.
+
+These files belong to the contract:
+
+| File | Content |
+|---|---|
+| `docs/event-model.md` | This document: the fields and the rules. |
+| `docs/event-model.schema.json` | The JSON Schema (draft 2020-12) of the model. |
+| `ingest/crates/ingest-core/src/model.rs` | The serde structs of the model. |
+| `ingest/crates/ingest-core/src/payload.rs` | The gzip codec in Rust. |
+| `ingest/crates/ingest-core/src/limits.rs` | The size limits in Rust. |
+| `app/Support/EventPayload.php` | The gzip codec in PHP. |
+| `tests/fixtures/events/*.json` | Normalized events. Each one matches the JSON Schema. |
+| `tests/fixtures/raw/` | Raw SDK input and the normalized event that it must produce. |
+
+`ingest-core/tests/fixtures.rs` and `tests/Feature/Contract/EventFixturesTest.php` read the same fixtures. If the model and a fixture are different, both test suites fail.
+
+## The payload column
+
+The worker serializes the event as UTF-8 JSON and compresses it with gzip. It writes the bytes into `events.payload`. It writes the size of the JSON before compression into `events.payload_size`.
+
+- Rust uses `ingest_core::payload::encode` and `decode` (crate `flate2`).
+- Laravel uses `App\Support\EventPayload::decode`. The `Event` model casts `payload` to an array with this class.
+- A payload always starts with the gzip bytes `1f 8b`. Any gzip level is valid.
+- On Postgres, `pdo_pgsql` returns the `bytea` column as a stream. `EventPayload::decode` accepts a string or a stream.
+
+## General rules
+
+- The JSON never contains `null`. The worker omits a key that has no value. The free-form values (`extra`, `vars`, the `data` objects, the contexts) are the only exception.
+- The model refuses unknown keys. The worker drops each input key that this document does not map.
+- A time is RFC 3339 in UTC, with exactly 6 fraction digits and the letter `Z`: `2026-12-11T10:00:00.250000Z`.
+- The worker converts a Unix time in seconds (a float) to a time. It rounds to the nearest microsecond. The float `1796983500.118` becomes `2026-12-11T10:05:00.118000Z`.
+- The worker converts an RFC 3339 time with an offset to UTC. It rounds the fraction to 6 digits.
+- `event_id` is a lowercase UUID with hyphens, 36 characters. It is the same value as `events.event_id`.
+- A length limit counts characters, not bytes.
+- The order of the keys in an object has no meaning.
+
+## The fields
+
+### Top level
+
+| Field | Type | Required | Notes |
+|---|---|---|---|
+| `event_id` | string (UUID) | yes | Sentry sends 32 hex characters. The worker adds the hyphens. If the event has no id, the worker makes a random UUID v4. |
+| `timestamp` | time | yes | The time from the SDK. If the SDK sent no time, the worker uses `received_at`. `events.occurred_at` gets this value. |
+| `received_at` | time | yes | The time when the server accepted the event. `events.received_at` gets this value. |
+| `platform` | string | yes | A Sentry platform name, for example `php`, `javascript`, `node`, `python`. If the SDK sent no platform, the value is `other`. |
+| `level` | string | yes | `fatal`, `error`, `warning`, `info`, or `debug`. See "Levels". |
+| `logger` | string | no | The name of the logger. |
+| `transaction` | string | no | The route, the job, or the task. Rollbar: `data.context`. |
+| `server_name` | string | no | The host name. |
+| `release` | string | no | The release version. |
+| `dist` | string | no | The distribution of the release. |
+| `environment` | string | no | For example `production`. |
+| `message` | object | see note | The log message. The event has `message`, `exception`, or both. |
+| `exception` | object | see note | `{"values": [...]}`, the chain of exceptions. |
+| `stacktrace` | object | no | The stack trace of an event with no exception, for example a message with `attach_stacktrace`. |
+| `breadcrumbs` | array | no | The breadcrumbs, oldest first. |
+| `user` | object | no | The user of the app that sent the event. |
+| `request` | object | no | The HTTP request. |
+| `contexts` | object | no | The contexts. |
+| `tags` | object | no | A map of string to string. |
+| `extra` | object | no | Free-form data. |
+| `fingerprint` | array of strings | no | The grouping fingerprint from the SDK. `{{ default }}` keeps its meaning. |
+| `sdk` | object | no | The SDK or notifier that sent the event. |
+| `modules` | object | no | A map of package name to version. |
+| `source` | object | yes | `{"protocol": "sentry" or "rollbar", "endpoint": "envelope", "store" or "item"}`. |
+
+If an event has no message and no exception after normalization, the worker sets `message.formatted` to `<unlabeled event>`.
+
+### `message`
+
+| Field | Type | Notes |
+|---|---|---|
+| `formatted` | string | Required. The text that the dashboard shows. |
+| `message` | string | The template before the SDK applied the parameters, for example `Retrying charge %s of %s`. |
+| `params` | array | The parameters of the template. |
+
+A Sentry `message` can be a string. The worker makes it `{"formatted": "<string>"}`. A Sentry `logentry` object has the same fields. If the event has `logentry` and `message`, `logentry` wins. If `formatted` is missing, the worker copies `message` into it.
+
+### `exception.values[]`
+
+The values are in chain order: the oldest exception first, the exception that the app raised last at the end. This is the Sentry order. The issue title comes from the last value.
+
+| Field | Type | Notes |
+|---|---|---|
+| `type` | string | The class of the exception. |
+| `value` | string | The message of the exception. |
+| `module` | string | The module or the namespace of the class. |
+| `mechanism` | object | How the SDK captured the exception. |
+| `stacktrace` | object | `{"frames": [...]}`. |
+
+Each value has `type`, `value`, or both. The worker drops a value with neither.
+
+`mechanism` has these fields: `type` (required), `handled`, `synthetic`, `description`, `source`, `exception_id`, `parent_id`, and `data`. The worker drops the other mechanism keys.
+
+### `stacktrace.frames[]`
+
+The frames are oldest first. The last frame is the frame that raised the exception. Sentry SDKs and Rollbar SDKs both send this order. The worker does not reverse the frames.
+
+| Field | Type | Notes |
+|---|---|---|
+| `filename` | string | The path relative to the app, or the URL of the script. |
+| `abs_path` | string | The absolute path or the full URL. |
+| `module` | string | The module, for example `shop.refunds`. |
+| `function` | string | The function or the method, for example `App\Jobs\SendInvoiceEmail::handle`. |
+| `lineno` | integer | The line number. |
+| `colno` | integer | The column number. |
+| `in_app` | boolean | Required. True when the frame is code of the app. See "In-app frames". |
+| `pre_context` | array of strings | The source lines before `context_line`. |
+| `context_line` | string | The source line of the frame. |
+| `post_context` | array of strings | The source lines after `context_line`. |
+| `vars` | object | The local variables. |
+
+The worker drops the other frame keys, for example `raw_function`, `platform`, and `instruction_addr`.
+
+### `breadcrumbs[]`
+
+The breadcrumbs are oldest first.
+
+| Field | Type | Notes |
+|---|---|---|
+| `timestamp` | time | Required. If the SDK sent no time, the worker uses the event `timestamp`. |
+| `type` | string | Required. If the SDK sent no type, the value is `default`. |
+| `category` | string | For example `navigation`, `console`, `http`, `queue.job`. |
+| `message` | string | |
+| `level` | string | Required. If the SDK sent no level, the value is `info`. See "Levels". |
+| `data` | object | Free-form data. |
+
+Sentry sends the breadcrumbs as an array, or as `{"values": [...]}`. The model always has an array.
+
+### `user`
+
+| Field | Type | Notes |
+|---|---|---|
+| `id` | string | A number id becomes a string. `events.user_id` gets this value. |
+| `email` | string | |
+| `username` | string | |
+| `name` | string | |
+| `ip_address` | string | The value `{{auto}}` (Sentry) becomes the IP address of the HTTP client. |
+| `data` | object | The other keys that the SDK sent for the user. |
+
+### `request`
+
+| Field | Type | Notes |
+|---|---|---|
+| `method` | string | Uppercase, for example `POST`. |
+| `url` | string | The URL with no query string and no fragment. |
+| `query_string` | string | The query string with no leading `?`. |
+| `headers` | object | A map of string to string. |
+| `cookies` | object | A map of string to string. |
+| `env` | object | A map of string to string, for example `REMOTE_ADDR`. |
+| `data` | object, array, or string | The request body. |
+
+The worker applies these rules to a Sentry request:
+
+- If `url` has a query string and `query_string` is missing, the worker moves the query string out of `url`.
+- If `url` has a query string and `query_string` is set, the worker removes the query string from `url` and keeps `query_string`.
+- A `query_string` object or list of pairs becomes `key=value` pairs joined with `&`, in the order of the input. The worker percent-encodes them as a form.
+- A header value that is an array becomes one string, joined with `, `. sentry-php sends the headers in this form.
+- A list of `[name, value]` pairs becomes a map. The worker joins two values of the same name with `, `.
+- A `cookies` string (`a=1; b=2`) becomes a map.
+- The worker keeps the header names as the SDK sent them.
+
+### `contexts`
+
+`contexts` is an object of objects. The model has typed fields for 5 contexts. Each typed context also keeps the other keys that the SDK sent.
+
+| Context | Typed fields |
+|---|---|
+| `os` | `name`, `version`, `build`, `kernel_version` |
+| `runtime` | `name`, `version` |
+| `browser` | `name`, `version` |
+| `device` | `name`, `family`, `model`, `brand`, `arch`, `simulator` |
+| `trace` | `trace_id` (32 hex), `span_id` (16 hex), `parent_span_id` (16 hex), `op`, `status`, `data` |
+
+Each other key is a free context, for example `app`, `client`, `server`, or a context that the app sets. A sentry-laravel queue job sends `trace` with `op` `queue.process` and the job data in `trace.data`. It also sends a `queue.job` breadcrumb with the job name, the queue, the connection, and the attempts.
+
+The worker drops a context that is not an object. The worker writes `trace_id`, `span_id`, and `parent_span_id` in lowercase. It drops an id that is not hex of the correct length.
+
+The worker does not parse the `User-Agent` header. `contexts.browser` exists only when the SDK sends it.
+
+### `tags`
+
+A Sentry tag list (`[["key", "value"], ...]`) becomes a map. A value that is not a string becomes a string. If a key has more than 64 characters, the worker drops the tag.
+
+### `sdk`
+
+| Field | Type | Notes |
+|---|---|---|
+| `name` | string | Required. For example `sentry.php.laravel` or `rollbar-browser-js`. |
+| `version` | string | |
+| `integrations` | array of strings | |
+| `packages` | array of `{name, version}` | |
+
+## Levels
+
+The worker maps the level of the event and of each breadcrumb with this table.
+
+| Input | Model |
+|---|---|
+| `fatal`, `critical` | `fatal` |
+| `error` | `error` |
+| `warning`, `warn` | `warning` |
+| `info`, `log` | `info` |
+| `debug` | `debug` |
+
+The comparison ignores case. If an event has no level or an unknown level, the level is `error`. The Rollbar `message` body is different: its default level is `info`. If a breadcrumb has no level or an unknown level, the level is `info`.
+
+## The Sentry input
+
+The worker reads the `event` items of an envelope and the body of `/store/`. Both have the same event JSON. These rules apply in addition to the field notes:
+
+- `event_id` comes from the event JSON. If it is missing, it comes from the envelope header. sentry-php puts it only in the envelope header.
+- The legacy keys `sentry.interfaces.Message`, `sentry.interfaces.Exception`, `sentry.interfaces.Stacktrace`, `sentry.interfaces.Http`, and `sentry.interfaces.User` map to `message`, `exception`, `stacktrace`, `request`, and `user`. The worker reads a legacy key only when the short key is missing.
+- `exception` can be an array of values. The model always has `{"values": [...]}`.
+- A key with the value `null` is a missing key.
+- The worker drops the other top-level keys, for example `threads`, `debug_meta`, `spans`, and `start_timestamp`.
+
+## The Rollbar input
+
+A Rollbar item is `{"access_token": "...", "data": {...}}`. The worker never stores `access_token`. This table maps each key of `data`.
+
+| Rollbar | Model | Rule |
+|---|---|---|
+| `uuid` | `event_id` | Lowercase. If the item has no `uuid`, the worker makes a random UUID v4. |
+| `timestamp` (seconds) | `timestamp` | If it is missing, the worker uses `received_at`. |
+| `level` | `level` | See "Levels". If it is missing, the level is `error`, except for a `message` body (`info`). |
+| `environment` | `environment` | |
+| `language` | `platform`, `contexts.runtime` | See "Rollbar language". |
+| `platform` | `contexts.rollbar.platform` | For example `browser` or `linux`. |
+| `framework` | `contexts.rollbar.framework` | |
+| `context` | `transaction` | |
+| `code_version` | `release` | If it is missing, the worker uses `server.code_version`, then `client.javascript.code_version`. |
+| `body.trace` | `exception.values[0]` | See "Rollbar traces". |
+| `body.trace_chain` | `exception.values` | Rollbar sends the newest exception first. The worker reverses the list to oldest first. |
+| `body.message.body` | `message.formatted` | The other keys of `body.message` go into `extra`. |
+| `body.crash_report.raw` | `exception.values[0]`, `extra.crash_report` | `type` is `CrashReport`. `value` is the first line of `raw`. `extra.crash_report` keeps the full text. |
+| `body.telemetry` | `breadcrumbs` | See "Rollbar telemetry". |
+| `person.id` | `user.id` | A number becomes a string. |
+| `person.username` | `user.username` | |
+| `person.email` | `user.email` | |
+| `request.url` | `request.url` | The query string moves to `request.query_string`. |
+| `request.method` | `request.method` | Uppercase. |
+| `request.headers` | `request.headers` | |
+| `request.query_string` | `request.query_string` | The worker removes a leading `?`. |
+| `request.GET` | `request.query_string` | Only when `query_string` and the query of `url` are missing. |
+| `request.POST` | `request.data` | When it is not empty. |
+| `request.body` | `request.data` | When `POST` is missing or empty. |
+| `request.user_ip` | `user.ip_address` | The value `$remote_ip` becomes the IP address of the HTTP client. |
+| `server.host` | `server_name` | |
+| `server` (other keys) | `contexts.server` | For example `root`, `branch`, `pid`, `argv`. |
+| `client` | `contexts.client` | The worker copies the full object. |
+| `client.javascript.browser` | `request.headers.User-Agent` | Only when the request has no `User-Agent` header. |
+| `custom` | `extra` | |
+| `fingerprint` (string) | `fingerprint` | The string becomes an array with one value. |
+| `title` | `contexts.rollbar.title` | The issue title of the item. |
+| `notifier.name`, `notifier.version` | `sdk.name`, `sdk.version` | |
+
+The worker drops the other keys, for example `endpoint`, `attributes`, `notifier.diagnostic`, `request.params`, and `request.files_keys`.
+
+### Rollbar traces
+
+| Rollbar | Model |
+|---|---|
+| `exception.class` | `type` |
+| `exception.message` | `value` |
+| `exception.description` | `mechanism` = `{"type": "rollbar", "description": ...}` |
+| `frames[].filename` | `filename` and `abs_path` |
+| `frames[].lineno`, `frames[].colno` | `lineno`, `colno` |
+| `frames[].method` | `function` |
+| `frames[].class_name` | `module` |
+| `frames[].code` | `context_line` |
+| `frames[].context.pre`, `frames[].context.post` | `pre_context`, `post_context` |
+| `frames[].locals` | `vars` |
+
+A Rollbar frame has no `in_app`. The worker applies "In-app frames". The worker drops `argspec`, `varargspec`, `keywordspec`, and `args`.
+
+### Rollbar language
+
+`language` can have a version, for example `python 3.13.1`. The worker reads the first word as the name, in lowercase. If the value has a second word, the worker writes `contexts.runtime` = `{"name": <name>, "version": <second word>}`.
+
+| Name | `platform` |
+|---|---|
+| `javascript` | `javascript` if `data.client` is set or `data.platform` is `browser`. Else `node`. |
+| `python`, `php`, `ruby`, `java`, `go` | The same name. |
+| Other or missing | `other` |
+
+### Rollbar telemetry
+
+`timestamp_ms` becomes `timestamp`. `level` maps with "Levels". `data` is `body` without the keys that the table moves. If no key stays, the breadcrumb has no `data`.
+
+| `type` | `type` | `category` | `message` |
+|---|---|---|---|
+| `log` | `default` | `console` | `body.message` |
+| `network` | `http` | `body.subtype` (`xhr` or `fetch`) | none |
+| `dom` | `default` | `ui.` + `body.subtype`, for example `ui.click` | `body.element` |
+| `navigation` | `navigation` | `navigation` | none |
+| `error` | `error` | `error` | `body.message` |
+| other | `default` | the Rollbar `type` | none |
+
+## In-app frames
+
+If a frame has `in_app`, the worker keeps the value. If a frame has no `in_app`, the worker sets it with this rule. A frame is not in-app when its `abs_path`, or else its `filename`, matches one of these conditions:
+
+- The path contains `/vendor/`, `/node_modules/`, `/site-packages/`, or `/dist-packages/`.
+- The path starts with `/usr/lib/` or `/usr/local/lib/`.
+- The path starts with `<` (for example `<frozen importlib>`) or with `node:`.
+
+All other frames are in-app.
+
+## PII rules
+
+The scrubber runs after the normalization and before the worker writes the event. When `projects.scrub_defaults` is true, the scrubber applies the default rules. The scrubber puts the string `[Filtered]` in place of each value that it removes. The key stays.
+
+1. **Headers.** The values of `Authorization`, `Proxy-Authorization`, `Cookie`, and `Set-Cookie` become `[Filtered]`. The comparison ignores case.
+2. **Cookies.** Every value of `request.cookies` becomes `[Filtered]`.
+3. **Sensitive keys.** A key matches when its lowercase name contains one of these words: `password`, `passwd`, `pwd`, `secret`, `token`, `api_key`, `apikey`, `access_key`, `auth`, `credentials`, `session`, `csrf`, `xsrf`, `private_key`, `credit_card`, `card_number`, `cvv`, `ssn`. The full value of a matching key becomes `[Filtered]`, also when it is an object, an array, or a number.
+4. **Card numbers.** In a string, a run of 13 to 19 digits that passes the Luhn check becomes `[Filtered]`. One space or one hyphen between two digits is part of the run.
+
+The scrubber applies rule 3 to the keys in these places, at all depths: `request.headers`, `request.data`, `request.env`, the parameters of `request.query_string`, `extra`, `contexts`, frame `vars`, breadcrumb `data`, `user.data`, and `mechanism.data`. In `request.query_string`, the value becomes `key=[Filtered]` with no percent-encoding.
+
+The scrubber applies rule 4 to the strings in the same places, and to `message.formatted`, `message.message`, `exception.values[].value`, and `breadcrumbs[].message`. Rule 4 does not apply to numbers.
+
+The default rules do not change `user`, `tags`, `transaction`, or `request.url`. The dashboard needs these values. The PII rules of the project (`projects.scrub_rules`) add to the default rules.
+
+`tests/fixtures/events/pii-scrubbed.json` shows each rule.
+
+## Size limits
+
+`ingest_core::limits` and the JSON Schema have the same numbers. A test compares them.
+
+| Item | Limit | When the input is larger |
+|---|---|---|
+| The event JSON | 1 MiB (1,048,576 bytes) | See "Event too large". |
+| `exception.values` | 10 values | The worker keeps the newest 10 (the last 10). |
+| `stacktrace.frames` | 250 frames | The worker keeps the oldest 50 and the newest 200. |
+| `breadcrumbs` | 100 | The worker keeps the newest 100. |
+| `pre_context`, `post_context` | 5 lines each | The worker keeps the 5 lines nearest to `context_line`. |
+| A source line | 1,024 characters | Cut. |
+| `message.formatted`, `message.message`, `exception.values[].value` | 8,192 characters | Cut. |
+| A tag key | 64 characters | The worker drops the tag. |
+| A tag value | 200 characters | Cut. |
+| `release` | 200 characters | Cut. |
+| `environment` | 64 characters | Cut. |
+| `transaction` | 200 characters | Cut. |
+| `platform` | 32 characters | Cut. |
+| `user.id` | 128 characters | Cut. |
+| The depth of a free-form value | 5 levels | A deeper value becomes the string `[Truncated]`. |
+| A string in a free-form value | 1,024 characters | Cut. |
+
+A cut string ends with `...`. Its full length is the limit. The other string limits are in the JSON Schema (`maxLength`).
+
+### Event too large
+
+The HTTP handler refuses a raw event of more than 1 MiB. After normalization, the event JSON can still be larger than 1 MiB. In that case, the worker removes these items in this order. It stops when the JSON is 1 MiB or smaller.
+
+1. The `vars` of all frames.
+2. `request.data`.
+3. `extra`.
+4. All breadcrumbs except the newest 10.
+5. `pre_context` and `post_context` of all frames.
+6. All contexts except `os`, `runtime`, `browser`, `device`, and `trace`.
+
+If the JSON is still larger than 1 MiB, the worker drops the event and logs a warning.
+
+## Fixtures
+
+`tests/fixtures/events/` has one normalized event for each case:
+
+| File | Case |
+|---|---|
+| `php-laravel-queue-job.json` | sentry-laravel: an exception in a queue job, with the job in `contexts.trace` and in a breadcrumb. |
+| `js-browser-breadcrumbs.json` | @sentry/browser: an uncaught error with navigation, fetch, console, and click breadcrumbs. |
+| `python-chained-exception.json` | sentry-python (Django): a chained exception with `vars`. |
+| `node-unhandled-rejection.json` | @sentry/node: an unhandled rejection with a custom fingerprint. |
+| `message-only.json` | A legacy client on `/store/`: a message with a template and parameters. |
+| `rollbar-trace-chain.json` | pyrollbar: a `trace_chain` item. |
+| `rollbar-js-trace-telemetry.json` | rollbar.js: a `trace` item with telemetry. |
+| `rollbar-message.json` | rollbar-php: a `message` item. |
+| `pii-scrubbed.json` | A sentry-laravel event after the default PII rules. |
+
+`tests/fixtures/raw/` has the raw input of 4 SDKs. `tests/fixtures/raw/pairs.json` names the normalized event that each raw file must produce. It also gives the `received_at` value, the IP address of the HTTP client, and the content type. The default PII rules are on.
+
+`tests/fixtures/payload/` has the same event, encoded by PHP (`message-only.php.json.gz`) and by Rust (`message-only.rust.json.gz`). Each language decodes the file of the other language.
+
+### Use the golden pairs in an ingest test
+
+1. Read `tests/fixtures/raw/pairs.json`.
+2. For each pair, send the raw file to the endpoint with the given content type.
+3. Set the server time to `received_at` and the client IP to `client_ip`.
+4. Normalize and scrub the event.
+5. Compare the result with the expected file as JSON values, not as text.
+
+## Change the model
+
+1. Change this document.
+2. Change `docs/event-model.schema.json`.
+3. Change the structs in `ingest/crates/ingest-core/src/model.rs`.
+4. Add the field to at least one fixture in `tests/fixtures/events/`.
+5. If the change touches a golden pair, change the expected file.
+6. Run `cargo test` in `ingest/` and `php artisan test`.
+
+If the codec changes, run `cargo test -- --ignored write_the_rust_golden_payload` in `ingest/`. This test writes `message-only.rust.json.gz` again.

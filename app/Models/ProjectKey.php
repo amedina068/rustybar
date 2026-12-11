@@ -2,7 +2,9 @@
 
 namespace App\Models;
 
+use Database\Factories\ProjectKeyFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Carbon;
@@ -26,6 +28,9 @@ use Illuminate\Support\Carbon;
 #[Fillable(['name', 'kind', 'public_key', 'scope', 'is_active', 'rate_limit_per_minute'])]
 class ProjectKey extends Model
 {
+    /** @use HasFactory<ProjectKeyFactory> */
+    use HasFactory;
+
     public const KIND_SENTRY = 'sentry';
 
     public const KIND_ROLLBAR = 'rollbar';

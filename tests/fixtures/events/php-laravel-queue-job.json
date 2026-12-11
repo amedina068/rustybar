@@ -1,0 +1,120 @@
+{
+  "event_id": "7c9e6679-7425-44de-944b-e07fc1f90ae7",
+  "timestamp": "2026-12-11T10:00:00.250000Z",
+  "received_at": "2026-12-11T10:00:01.000000Z",
+  "platform": "php",
+  "level": "error",
+  "transaction": "App\\Jobs\\SendInvoiceEmail",
+  "server_name": "worker-1",
+  "release": "2026.12.1",
+  "environment": "production",
+  "exception": {
+    "values": [
+      {
+        "type": "RuntimeException",
+        "value": "Invoice 1042 has no customer email.",
+        "mechanism": { "type": "generic", "handled": true },
+        "stacktrace": {
+          "frames": [
+            {
+              "filename": "/vendor/laravel/framework/src/Illuminate/Queue/Worker.php",
+              "abs_path": "/var/www/html/vendor/laravel/framework/src/Illuminate/Queue/Worker.php",
+              "function": "Illuminate\\Queue\\Worker::process",
+              "lineno": 443,
+              "in_app": false,
+              "pre_context": ["", "            $this->raiseBeforeJobEvent($connectionName, $job);", ""],
+              "context_line": "            $job->fire();",
+              "post_context": ["", "            $this->raiseAfterJobEvent($connectionName, $job);"]
+            },
+            {
+              "filename": "/vendor/laravel/framework/src/Illuminate/Queue/CallQueuedHandler.php",
+              "abs_path": "/var/www/html/vendor/laravel/framework/src/Illuminate/Queue/CallQueuedHandler.php",
+              "function": "Illuminate\\Queue\\CallQueuedHandler::call",
+              "lineno": 135,
+              "in_app": false
+            },
+            {
+              "filename": "/app/Jobs/SendInvoiceEmail.php",
+              "abs_path": "/var/www/html/app/Jobs/SendInvoiceEmail.php",
+              "function": "App\\Jobs\\SendInvoiceEmail::handle",
+              "lineno": 38,
+              "in_app": true,
+              "pre_context": ["    public function handle(InvoiceMailer $mailer): void", "    {", "        $invoice = Invoice::findOrFail($this->invoiceId);"],
+              "context_line": "        $mailer->send($invoice);",
+              "post_context": ["    }", "}"]
+            },
+            {
+              "filename": "/app/Services/InvoiceMailer.php",
+              "abs_path": "/var/www/html/app/Services/InvoiceMailer.php",
+              "function": "App\\Services\\InvoiceMailer::send",
+              "lineno": 27,
+              "in_app": true,
+              "pre_context": ["    public function send(Invoice $invoice): void", "    {", "        if ($invoice->customer->email === null) {"],
+              "context_line": "            throw new RuntimeException(\"Invoice {$invoice->id} has no customer email.\");",
+              "post_context": ["        }", ""]
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "breadcrumbs": [
+    {
+      "timestamp": "2026-12-11T09:59:59.500000Z",
+      "type": "default",
+      "category": "queue.job",
+      "message": "Processing queue job",
+      "level": "info",
+      "data": {
+        "job": "App\\Jobs\\SendInvoiceEmail",
+        "queue": "emails",
+        "attempts": 3,
+        "connection": "redis",
+        "resolved": "App\\Jobs\\SendInvoiceEmail"
+      }
+    },
+    {
+      "timestamp": "2026-12-11T09:59:59.750000Z",
+      "type": "default",
+      "category": "db.sql.query",
+      "message": "select * from \"invoices\" where \"id\" = ? limit 1",
+      "level": "info",
+      "data": { "connectionName": "pgsql", "executionTimeMs": 1.25 }
+    }
+  ],
+  "user": { "id": "42", "email": "ana@example.com" },
+  "contexts": {
+    "os": {
+      "name": "Linux",
+      "version": "6.12.48",
+      "build": "#1 SMP PREEMPT_DYNAMIC Debian 6.12.48-1",
+      "kernel_version": "Linux worker-1 6.12.48 #1 SMP PREEMPT_DYNAMIC Debian 6.12.48-1 x86_64"
+    },
+    "runtime": { "name": "php", "version": "8.4.28", "sapi": "cli" },
+    "trace": {
+      "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+      "span_id": "00f067aa0ba902b7",
+      "op": "queue.process",
+      "origin": "auto.queue",
+      "data": {
+        "messaging.system": "laravel",
+        "messaging.destination.name": "emails",
+        "messaging.destination.connection": "redis",
+        "messaging.message.id": "5d1c7b8e-2f4a-4e6b-9c3d-8a7f6e5d4c3b",
+        "messaging.message.retry.count": 2
+      }
+    }
+  },
+  "tags": { "tenant": "acme" },
+  "sdk": {
+    "name": "sentry.php.laravel",
+    "version": "4.18.0",
+    "packages": [{ "name": "composer:sentry/sentry-laravel", "version": "4.18.0" }]
+  },
+  "modules": {
+    "laravel/framework": "v13.17.0",
+    "sentry/sentry": "4.19.1",
+    "sentry/sentry-laravel": "4.18.0"
+  },
+  "source": { "protocol": "sentry", "endpoint": "envelope" }
+}

@@ -93,9 +93,9 @@ class IngestSchemaTest extends TestCase
     public function test_the_payload_keeps_binary_bytes(): void
     {
         [$projectId, $issueId] = $this->projectWithIssue();
-        // A zstd frame starts with these bytes. The NUL byte and the bytes
+        // A gzip stream starts with these bytes. The NUL byte and the bytes
         // above 0x7f prove that the column is binary, not text.
-        $payload = "\x28\xb5\x2f\xfd\x00\x58\xff\x80".random_bytes(64);
+        $payload = "\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xff".random_bytes(64);
         $id = $this->event($projectId, $issueId, 'b3c1d7a4-6a9f-4d2e-9a3e-1f2b3c4d5e6f');
 
         if (DB::getDriverName() === 'pgsql') {

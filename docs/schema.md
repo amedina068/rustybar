@@ -136,7 +136,7 @@ One row for each accepted event. Only Rust inserts. The retention job of Laravel
 | `level` | `varchar` | `character varying(16)` | no | Rust | The same values as `issues.level`. |
 | `platform` | `varchar` | `character varying(32)` | yes | Rust | |
 | `user_id` | `varchar` | `character varying(128)` | yes | Rust | The id of the user in the app that sent the event (Sentry `user.id`, Rollbar `person.id`). It is not a rustybar user. |
-| `payload` | `blob` | `bytea` | no | Rust | The normalized event after the PII scrubber, as JSON compressed with zstd. |
+| `payload` | `blob` | `bytea` | no | Rust | The normalized event after the PII scrubber, as JSON compressed with gzip. `docs/event-model.md` describes the JSON. Laravel reads the column with `App\Support\EventPayload`. |
 | `payload_size` | `integer` | `integer` | no | Rust | The size of the JSON before compression, in bytes. |
 
 ### `event_tags`

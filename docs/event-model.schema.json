@@ -1,0 +1,271 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rustybar.dev/schemas/event-model.schema.json",
+  "title": "rustybar normalized event",
+  "description": "The JSON that the Rust ingest writes into events.payload (gzip) and that Laravel reads. docs/event-model.md describes each field and the rules.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["event_id", "timestamp", "received_at", "platform", "level", "source"],
+  "anyOf": [
+    { "required": ["exception"] },
+    { "required": ["message"] }
+  ],
+  "properties": {
+    "event_id": { "$ref": "#/$defs/uuid" },
+    "timestamp": { "$ref": "#/$defs/time" },
+    "received_at": { "$ref": "#/$defs/time" },
+    "platform": { "type": "string", "pattern": "^[a-z0-9_.-]{1,32}$" },
+    "level": { "$ref": "#/$defs/level" },
+    "logger": { "type": "string", "maxLength": 64 },
+    "transaction": { "type": "string", "maxLength": 200 },
+    "server_name": { "type": "string", "maxLength": 256 },
+    "release": { "type": "string", "minLength": 1, "maxLength": 200 },
+    "dist": { "type": "string", "maxLength": 64 },
+    "environment": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "message": { "$ref": "#/$defs/message" },
+    "exception": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["values"],
+      "properties": {
+        "values": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 10,
+          "items": { "$ref": "#/$defs/exceptionValue" }
+        }
+      }
+    },
+    "stacktrace": { "$ref": "#/$defs/stacktrace" },
+    "breadcrumbs": {
+      "type": "array",
+      "maxItems": 100,
+      "items": { "$ref": "#/$defs/breadcrumb" }
+    },
+    "user": { "$ref": "#/$defs/user" },
+    "request": { "$ref": "#/$defs/request" },
+    "contexts": { "$ref": "#/$defs/contexts" },
+    "tags": {
+      "type": "object",
+      "propertyNames": { "minLength": 1, "maxLength": 64 },
+      "additionalProperties": { "type": "string", "maxLength": 200 }
+    },
+    "extra": { "type": "object" },
+    "fingerprint": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "maxLength": 1024 }
+    },
+    "sdk": { "$ref": "#/$defs/sdk" },
+    "modules": { "$ref": "#/$defs/stringMap" },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["protocol", "endpoint"],
+      "properties": {
+        "protocol": { "enum": ["sentry", "rollbar"] },
+        "endpoint": { "enum": ["envelope", "store", "item"] }
+      },
+      "oneOf": [
+        { "properties": { "protocol": { "const": "sentry" }, "endpoint": { "enum": ["envelope", "store"] } } },
+        { "properties": { "protocol": { "const": "rollbar" }, "endpoint": { "const": "item" } } }
+      ]
+    }
+  },
+  "$defs": {
+    "uuid": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "time": {
+      "description": "RFC 3339 in UTC with exactly 6 fraction digits and the letter Z.",
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{6}Z$"
+    },
+    "level": { "enum": ["fatal", "error", "warning", "info", "debug"] },
+    "stringMap": {
+      "type": "object",
+      "additionalProperties": { "type": "string" }
+    },
+    "message": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["formatted"],
+      "properties": {
+        "formatted": { "type": "string", "maxLength": 8192 },
+        "message": { "type": "string", "maxLength": 8192 },
+        "params": { "type": "array" }
+      }
+    },
+    "mechanism": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "properties": {
+        "type": { "type": "string", "maxLength": 128 },
+        "handled": { "type": "boolean" },
+        "synthetic": { "type": "boolean" },
+        "description": { "type": "string", "maxLength": 8192 },
+        "source": { "type": "string", "maxLength": 128 },
+        "exception_id": { "type": "integer", "minimum": 0 },
+        "parent_id": { "type": "integer", "minimum": 0 },
+        "data": { "type": "object" }
+      }
+    },
+    "exceptionValue": {
+      "type": "object",
+      "additionalProperties": false,
+      "anyOf": [
+        { "required": ["type"] },
+        { "required": ["value"] }
+      ],
+      "properties": {
+        "type": { "type": "string", "maxLength": 256 },
+        "value": { "type": "string", "maxLength": 8192 },
+        "module": { "type": "string", "maxLength": 256 },
+        "mechanism": { "$ref": "#/$defs/mechanism" },
+        "stacktrace": { "$ref": "#/$defs/stacktrace" }
+      }
+    },
+    "stacktrace": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["frames"],
+      "properties": {
+        "frames": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 250,
+          "items": { "$ref": "#/$defs/frame" }
+        }
+      }
+    },
+    "contextLine": { "type": "string", "maxLength": 1024 },
+    "frame": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["in_app"],
+      "properties": {
+        "filename": { "type": "string", "maxLength": 1024 },
+        "abs_path": { "type": "string", "maxLength": 1024 },
+        "module": { "type": "string", "maxLength": 256 },
+        "function": { "type": "string", "maxLength": 256 },
+        "lineno": { "type": "integer", "minimum": 0 },
+        "colno": { "type": "integer", "minimum": 0 },
+        "in_app": { "type": "boolean" },
+        "pre_context": { "type": "array", "maxItems": 5, "items": { "$ref": "#/$defs/contextLine" } },
+        "context_line": { "$ref": "#/$defs/contextLine" },
+        "post_context": { "type": "array", "maxItems": 5, "items": { "$ref": "#/$defs/contextLine" } },
+        "vars": { "type": "object" }
+      }
+    },
+    "breadcrumb": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["timestamp", "type", "level"],
+      "properties": {
+        "timestamp": { "$ref": "#/$defs/time" },
+        "type": { "type": "string", "maxLength": 32 },
+        "category": { "type": "string", "maxLength": 64 },
+        "message": { "type": "string", "maxLength": 1024 },
+        "level": { "$ref": "#/$defs/level" },
+        "data": { "type": "object" }
+      }
+    },
+    "user": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 256 },
+        "username": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 256 },
+        "ip_address": { "type": "string", "maxLength": 45 },
+        "data": { "type": "object" }
+      }
+    },
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "method": { "type": "string", "pattern": "^[A-Z]{1,16}$" },
+        "url": { "type": "string", "maxLength": 2048 },
+        "query_string": { "type": "string", "maxLength": 2048 },
+        "headers": { "$ref": "#/$defs/stringMap" },
+        "cookies": { "$ref": "#/$defs/stringMap" },
+        "env": { "$ref": "#/$defs/stringMap" },
+        "data": { "type": ["object", "array", "string", "number", "boolean"] }
+      }
+    },
+    "namedContext": {
+      "type": "object",
+      "properties": {
+        "type": { "type": "string" },
+        "name": { "type": "string" },
+        "version": { "type": "string" }
+      }
+    },
+    "contexts": {
+      "type": "object",
+      "additionalProperties": { "type": "object" },
+      "properties": {
+        "os": {
+          "$ref": "#/$defs/namedContext",
+          "properties": {
+            "build": { "type": "string" },
+            "kernel_version": { "type": "string" }
+          }
+        },
+        "runtime": { "$ref": "#/$defs/namedContext" },
+        "browser": { "$ref": "#/$defs/namedContext" },
+        "device": {
+          "type": "object",
+          "properties": {
+            "type": { "type": "string" },
+            "name": { "type": "string" },
+            "family": { "type": "string" },
+            "model": { "type": "string" },
+            "brand": { "type": "string" },
+            "arch": { "type": "string" },
+            "simulator": { "type": "boolean" }
+          }
+        },
+        "trace": {
+          "type": "object",
+          "properties": {
+            "type": { "type": "string" },
+            "trace_id": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+            "span_id": { "type": "string", "pattern": "^[0-9a-f]{16}$" },
+            "parent_span_id": { "type": "string", "pattern": "^[0-9a-f]{16}$" },
+            "op": { "type": "string" },
+            "status": { "type": "string" },
+            "data": { "type": "object" }
+          }
+        }
+      }
+    },
+    "sdk": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name"],
+      "properties": {
+        "name": { "type": "string", "maxLength": 128 },
+        "version": { "type": "string", "maxLength": 64 },
+        "integrations": { "type": "array", "items": { "type": "string" } },
+        "packages": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name"],
+            "properties": {
+              "name": { "type": "string" },
+              "version": { "type": "string" }
+            }
+          }
+        }
+      }
+    }
+  }
+}
