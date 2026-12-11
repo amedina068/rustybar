@@ -6,8 +6,11 @@
 
 pub mod config;
 pub mod schema;
+pub mod sql;
+pub mod store;
 
 pub use config::{ConfigError, DbConfig};
+pub use store::{BatchResult, KeyRow, NewEvent, ProjectRow, Stamp, ThresholdRule};
 
 use std::time::Duration;
 

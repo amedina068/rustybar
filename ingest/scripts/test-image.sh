@@ -1,0 +1,154 @@
+#!/bin/sh
+# Sends requests through NGINX to the ingest in the rustybar image, and
+# checks the status code of each answer.
+#
+# The cases are early answers to large bodies: 401, 403, 413 and 429.
+# NGINX must give these codes to the SDK. It must not answer 502.
+#
+# Usage: test-image.sh <image> [host port]
+# The script needs docker, curl and python3. It removes its container and
+# its volume at the end.
+set -eu
+
+image=${1:?Give the image name, for example rustybar:local}
+port=${2:-48151}
+name="rustybar-ingest-image-test-$$"
+work=$(mktemp -d)
+base="http://127.0.0.1:$port"
+
+cleanup() {
+    docker rm -f "$name" > /dev/null 2>&1 || true
+    docker volume rm "$name" > /dev/null 2>&1 || true
+    rm -rf "$work"
+}
+trap cleanup EXIT
+
+docker run -d --name "$name" -p "127.0.0.1:$port:8080" -v "$name:/data" "$image" > /dev/null
+
+echo "Waiting for $base/up ..."
+attempt=0
+until curl -fsS -o /dev/null "$base/up" 2> /dev/null; do
+    attempt=$((attempt + 1))
+    if [ "$attempt" -gt 180 ]; then
+        echo "The image did not answer on /up in 180 seconds."
+        docker logs "$name" | tail -30
+        exit 1
+    fi
+    sleep 1
+done
+
+sentry_key=5f3a2c1b9d8e4f7a6b5c4d3e2f1a0b9c
+limited_key=6a4b2c1d9e8f7a6b5c4d3e2f1a0b9c8d
+rollbar_token=1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d
+now="2026-12-11 09:00:00"
+docker exec "$name" sqlite3 /data/database.sqlite "
+INSERT INTO organizations (id, name, slug, created_at, updated_at) VALUES (900, 'Example', 'example-test', '$now', '$now');
+INSERT INTO projects (id, organization_id, name, slug, created_at, updated_at) VALUES (900, 900, 'Shop', 'shop', '$now', '$now');
+INSERT INTO project_keys (project_id, name, kind, public_key, scope, is_active, rate_limit_per_minute, created_at, updated_at) VALUES
+  (900, 'Default', 'sentry', '$sentry_key', NULL, 1, NULL, '$now', '$now'),
+  (900, 'Limited', 'sentry', '$limited_key', NULL, 1, 1, '$now', '$now'),
+  (900, 'Server', 'rollbar', '$rollbar_token', 'post_server_item', 1, NULL, '$now', '$now');
+"
+# The ingest checks the keys every 5 seconds.
+sleep 7
+
+# The request bodies.
+python3 - "$work" <<'PYTHON'
+import json, os, sys
+
+work = sys.argv[1]
+
+
+def envelope(event):
+    data = json.dumps(event).encode()
+    header = json.dumps({"type": "event", "length": len(data)}).encode()
+    return b"{}\n" + header + b"\n" + data + b"\n"
+
+
+def write(name, data):
+    with open(os.path.join(work, name), "wb") as f:
+        f.write(data)
+
+
+attachment = b'{"type":"attachment","length":5000000}\n' + b"a" * 5_000_000 + b"\n"
+write("envelope-6mb", envelope({"message": "x" * 900_000}) + attachment)
+write("event-2mb.envelope", envelope({"message": "x" * 2_000_000}))
+write("event-400kb", json.dumps({"message": "x" * 400_000}).encode())
+write("event-900kb", json.dumps({"message": "x" * 900_000}).encode())
+write("event-5mb", json.dumps({"message": "x" * 5_000_000}).encode())
+write("item-2mb", json.dumps({"data": {"body": {"message": {"body": "x" * 2_000_000}}}}).encode())
+write("item-500kb", json.dumps({"data": {"body": {"message": {"body": "x" * 500_000}}}}).encode())
+write("body-60mb", b"x" * 60 * 1024 * 1024)
+write("event-small", json.dumps({"message": "Image test", "platform": "python"}).encode())
+PYTHON
+
+failed=0
+check() {
+    label=$1
+    expected=$2
+    shift 2
+    # The SDKs do not send "Expect: 100-continue". curl sends it for a large
+    # body, so the empty header turns it off.
+    actual=$(curl -s -o "$work/answer" -D "$work/headers" -w '%{http_code}' -H 'Expect:' "$@")
+    if [ "$actual" = "$expected" ]; then
+        echo "ok    $label: $actual"
+    else
+        echo "FAIL  $label: expected $expected, got $actual"
+        head -c 300 "$work/answer"
+        echo
+        failed=1
+    fi
+}
+
+check "403 for an envelope of 6 MB with an unknown key" 403 \
+    --data-binary @"$work/envelope-6mb" -H 'Content-Type: application/x-sentry-envelope' \
+    "$base/api/900/envelope/?sentry_key=00000000000000000000000000000000"
+check "403 for a store body of 900 KB with no key" 403 \
+    --data-binary @"$work/event-900kb" -H 'Content-Type: application/json' \
+    "$base/api/900/store/"
+check "413 for a store body of 5 MB with no key (the size check comes first)" 413 \
+    --data-binary @"$work/event-5mb" -H 'Content-Type: application/json' \
+    "$base/api/900/store/"
+check "413 for an envelope event of 2 MB" 413 \
+    --data-binary @"$work/event-2mb.envelope" -H 'Content-Type: text/plain' \
+    "$base/api/900/envelope/?sentry_key=$sentry_key"
+check "413 for a Rollbar item of 2 MB" 413 \
+    --data-binary @"$work/item-2mb" -H 'Content-Type: application/json' \
+    -H "X-Rollbar-Access-Token: $rollbar_token" "$base/api/1/item/"
+check "401 for a Rollbar item of 500 KB with no token" 401 \
+    --data-binary @"$work/item-500kb" -H 'Content-Type: application/json' \
+    "$base/api/1/item/"
+check "413 for a body of 60 MB" 413 \
+    --data-binary @"$work/body-60mb" -H 'Content-Type: text/plain' \
+    "$base/api/900/envelope/?sentry_key=$sentry_key"
+check "200 for the first event of a key with a limit of 1" 200 \
+    --data-binary @"$work/event-400kb" -H 'Content-Type: application/json' \
+    "$base/api/900/store/?sentry_key=$limited_key"
+check "429 for the second event of that key" 429 \
+    --data-binary @"$work/event-400kb" -H 'Content-Type: application/json' \
+    "$base/api/900/store/?sentry_key=$limited_key"
+if ! grep -qi '^retry-after:' "$work/headers" || ! grep -qi '^x-sentry-rate-limits:' "$work/headers"; then
+    echo "FAIL  the 429 has no Retry-After or X-Sentry-Rate-Limits header"
+    failed=1
+fi
+check "200 for a small event" 200 \
+    --data-binary @"$work/event-small" -H 'Content-Type: application/json' \
+    "$base/api/900/store/?sentry_key=$sentry_key"
+
+# The worker writes the event to the database.
+sleep 3
+issues=$(docker exec "$name" sqlite3 /data/database.sqlite \
+    "SELECT COUNT(*) FROM issues WHERE project_id = 900 AND title = 'Image test'")
+if [ "$issues" = "1" ]; then
+    echo "ok    the worker wrote the issue"
+else
+    echo "FAIL  the worker did not write the issue ($issues rows)"
+    failed=1
+fi
+
+if [ "$failed" -ne 0 ]; then
+    echo "The NGINX and ingest errors:"
+    docker logs "$name" 2>&1 | grep -i 'upstream\|error' | tail -10
+    exit 1
+fi
+echo "All checks passed."
