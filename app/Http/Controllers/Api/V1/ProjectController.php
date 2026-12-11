@@ -41,7 +41,9 @@ class ProjectController extends Controller
      * Get a project.
      *
      * Returns the project with the values that an SDK needs: the Sentry DSN,
-     * the Rollbar endpoint and the Rollbar server token.
+     * and the Rollbar server token with two URLs. `rollbar.endpoint` is for
+     * rollbar-php, rollbar-laravel and pyrollbar. `rollbar.item_url` is for
+     * rollbar.js.
      */
     public function show(Request $request, Project $project): JsonResponse
     {

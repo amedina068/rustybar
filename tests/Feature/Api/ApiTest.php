@@ -57,7 +57,12 @@ class ApiTest extends TestCase
 
         $this->getJson('/api/v1/projects')->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.name', 'Checkout');
         $this->getJson("/api/v1/projects/{$project->id}")->assertOk()
-            ->assertJsonPath('data.connection.rollbar_endpoint', 'http://localhost:8080/api/1/item/');
+            // rollbar-php, rollbar-laravel and pyrollbar add item/ to the endpoint. rollbar.js takes the item URL.
+            ->assertJsonPath('data.connection.rollbar.endpoint', 'http://localhost:8080/api/1/')
+            ->assertJsonPath('data.connection.rollbar.item_url', 'http://localhost:8080/api/1/item/')
+            ->assertJsonPath('data.connection.rollbar.access_token', $project->keys()->where('kind', 'rollbar')->value('public_key'))
+            ->assertJsonMissingPath('data.connection.rollbar_endpoint')
+            ->assertJsonMissingPath('data.connection.rollbar_access_token');
         $this->getJson('/api/v1/projects/'.Project::factory()->create()->id)->assertNotFound();
         $this->getJson('/api/v1/projects/abc')->assertNotFound();
     }

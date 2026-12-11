@@ -40,7 +40,7 @@ class ProjectKeyController extends Controller
                 'created_at' => IssueDetail::time($key->created_at),
                 'dsn' => $key->dsn(),
             ])->all(),
-            'rollbarEndpoint' => rtrim((string) config('app.url'), '/').'/api/1/item/',
+            'rollbar' => Project::rollbarUrls(),
             'scopes' => [ProjectKey::SCOPE_POST_SERVER_ITEM, ProjectKey::SCOPE_POST_CLIENT_ITEM],
             'can' => ['manage' => Gate::allows('manageKeys', $project)],
         ]);

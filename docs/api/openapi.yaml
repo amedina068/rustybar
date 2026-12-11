@@ -190,7 +190,9 @@ paths:
       operationId: v1.projects.show
       description: |-
         Returns the project with the values that an SDK needs: the Sentry DSN,
-        the Rollbar endpoint and the Rollbar server token.
+        and the Rollbar server token with two URLs. `rollbar.endpoint` is for
+        rollbar-php, rollbar-laravel and pyrollbar. `rollbar.item_url` is for
+        rollbar.js.
       summary: 'Get a project'
       tags:
         - Projects

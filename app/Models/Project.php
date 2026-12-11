@@ -131,7 +131,11 @@ class Project extends Model
     /**
      * The values that an SDK needs to send events to this project.
      *
-     * @return array{id: int, name: string, slug: string, dsn: string|null, rollbar_endpoint: string, rollbar_access_token: string|null}
+     * The Rollbar SDKs take two forms of the URL. rollbar-php, rollbar-laravel
+     * and pyrollbar take `rollbar.endpoint` (`/api/1/`) and add `item/`
+     * themselves. rollbar.js takes `rollbar.item_url` (`/api/1/item/`).
+     *
+     * @return array{id: int, name: string, slug: string, dsn: string|null, rollbar: array{endpoint: string, item_url: string, access_token: string|null}}
      */
     public function connectionDetails(): array
     {
@@ -148,8 +152,22 @@ class Project extends Model
             'name' => $this->name,
             'slug' => $this->slug,
             'dsn' => $sentry?->dsn(),
-            'rollbar_endpoint' => rtrim((string) config('app.url'), '/').'/api/1/item/',
-            'rollbar_access_token' => $rollbar?->public_key,
+            'rollbar' => [
+                ...self::rollbarUrls(),
+                'access_token' => $rollbar?->public_key,
+            ],
         ];
+    }
+
+    /**
+     * The two Rollbar URLs of this instance.
+     *
+     * @return array{endpoint: string, item_url: string}
+     */
+    public static function rollbarUrls(): array
+    {
+        $endpoint = rtrim((string) config('app.url'), '/').'/api/1/';
+
+        return ['endpoint' => $endpoint, 'item_url' => $endpoint.'item/'];
     }
 }

@@ -42,7 +42,7 @@ type Key = {
 const props = defineProps<{
     project: ProjectRef;
     keys: Key[];
-    rollbarEndpoint: string;
+    rollbar: { endpoint: string; item_url: string };
     scopes: string[];
     can: { manage: boolean };
 }>();
@@ -260,8 +260,8 @@ const scopeOptions = computed(() =>
                         Rollbar access tokens
                     </h2>
                     <p class="text-sm text-muted-foreground">
-                        Set the endpoint of the Rollbar SDK to the URL below.
-                        Keep the access token option.
+                        Set the endpoint of the Rollbar SDK to one of the URLs
+                        below, and the access token to a token of this project.
                     </p>
                 </div>
                 <Button
@@ -273,8 +273,20 @@ const scopeOptions = computed(() =>
                 >
             </div>
             <div class="grid gap-1.5">
-                <span class="text-xs text-muted-foreground">Endpoint</span>
-                <CopyField :value="rollbarEndpoint" label="the endpoint" />
+                <span class="text-xs text-muted-foreground"
+                    >Endpoint for rollbar-php, rollbar-laravel and pyrollbar
+                    (the SDK adds item/)</span
+                >
+                <CopyField :value="rollbar.endpoint" label="the endpoint" />
+            </div>
+            <div class="grid gap-1.5">
+                <span class="text-xs text-muted-foreground"
+                    >Endpoint for rollbar.js</span
+                >
+                <CopyField
+                    :value="rollbar.item_url"
+                    label="the rollbar.js endpoint"
+                />
             </div>
             <ul class="flex flex-col gap-3">
                 <li
