@@ -444,7 +444,7 @@ rustybar has no public sign-up. The setup page creates the owner. After that, `/
 
 A new invitation for the same email replaces the open one. On the Members page, you can remove an open invitation, change a role or remove a member.
 
-The `invite-user` tool of the instance-admin MCP server makes the same invitation. It returns the link, and it can also send the link through the mailer of the app.
+The `invite-user` tool of the instance-admin MCP server makes the same invitation. It first returns a preview. After you approve it, the agent calls the tool again with `confirm: true`. Then the tool returns the link, and it can also send the link through the mailer of the app.
 
 ## Install with an AI agent
 

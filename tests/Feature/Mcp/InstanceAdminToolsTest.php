@@ -179,7 +179,7 @@ class InstanceAdminToolsTest extends TestCase
 
     public function test_invite_user_makes_an_organization_invitation_and_sends_the_link(): void
     {
-        $data = $this->payload(InstanceAdminServer::tool(InviteUserTool::class, ['email' => 'New@Example.com']));
+        $data = $this->payload(InstanceAdminServer::tool(InviteUserTool::class, ['email' => 'New@Example.com', 'confirm' => true]));
 
         $this->assertSame('created', $data['status']);
         $this->assertSame('new@example.com', $data['email']);
@@ -198,25 +198,65 @@ class InstanceAdminToolsTest extends TestCase
         $this->assertSame($this->owner->id, $invitation->invited_by_user_id);
         $this->assertTrue($invitation->isPending());
 
-        $renewed = $this->payload(InstanceAdminServer::tool(InviteUserTool::class, ['email' => 'new@example.com', 'role' => 'admin', 'send_email' => false]));
+        $renewed = $this->payload(InstanceAdminServer::tool(InviteUserTool::class, ['email' => 'new@example.com', 'role' => 'admin', 'send_email' => false, 'confirm' => true]));
         $this->assertSame('renewed', $renewed['status']);
         $this->assertFalse($renewed['email_sent']);
         $this->assertSame(1, OrganizationInvitation::query()->where('email', 'new@example.com')->count());
 
-        $again = InstanceAdminServer::tool(InviteUserTool::class, ['email' => 'owner@example.com']);
+        $again = InstanceAdminServer::tool(InviteUserTool::class, ['email' => 'owner@example.com', 'confirm' => true]);
         $this->assertTrue($this->isError($again));
         $again->assertSee('already_member');
 
         $this->assertTrue($this->isError(InstanceAdminServer::tool(InviteUserTool::class, ['email' => 'x@example.com', 'role' => 'owner'])));
     }
 
+    public function test_invite_user_returns_a_preview_without_confirm(): void
+    {
+        $preview = $this->payload(InstanceAdminServer::tool(InviteUserTool::class, ['email' => 'New@Example.com', 'role' => 'admin']));
+
+        $this->assertTrue($preview['confirm_required']);
+        $this->assertSame('invite', $preview['preview']['action']);
+        $this->assertSame('new@example.com', $preview['preview']['email']);
+        $this->assertSame('admin', $preview['preview']['role']);
+        $this->assertSame('acme', $preview['preview']['organization']['slug']);
+        $this->assertTrue($preview['preview']['send_email']);
+        $this->assertArrayNotHasKey('invite_url', $preview);
+        $this->assertSame(0, OrganizationInvitation::query()->count());
+        $this->assertCount(0, app('mailer')->getSymfonyTransport()->messages());
+
+        // A member gets the error at once, not after the confirm.
+        $member = InstanceAdminServer::tool(InviteUserTool::class, ['email' => 'owner@example.com']);
+        $this->assertTrue($this->isError($member));
+        $member->assertSee('already_member');
+    }
+
+    public function test_create_api_token_returns_a_preview_and_expires_in_90_days_by_default(): void
+    {
+        $preview = $this->payload(InstanceAdminServer::tool(CreateApiTokenTool::class, ['name' => 'agent']));
+
+        $this->assertTrue($preview['confirm_required']);
+        $this->assertSame('create', $preview['preview']['action']);
+        $this->assertSame('owner@example.com', $preview['preview']['user']['email']);
+        $this->assertSame(TokenAbilities::PRODUCT, $preview['preview']['abilities']);
+        $this->assertSame(now()->addDays(90)->toDateString(), substr((string) $preview['preview']['expires_at'], 0, 10));
+        $this->assertSame(0, PersonalAccessToken::query()->count());
+
+        $data = $this->payload(InstanceAdminServer::tool(CreateApiTokenTool::class, ['name' => 'agent', 'confirm' => true]));
+        $this->assertNotEmpty($data['token']['value']);
+        $token = PersonalAccessToken::query()->sole();
+        $this->assertSame(now()->addDays(90)->toDateString(), $token->expires_at?->toDateString());
+
+        $short = $this->payload(InstanceAdminServer::tool(CreateApiTokenTool::class, ['name' => 'short', 'expires_in_days' => 7, 'confirm' => true]));
+        $this->assertSame(now()->addDays(7)->toDateString(), substr((string) $short['token']['expires_at'], 0, 10));
+    }
+
     public function test_token_tools_create_product_tokens_only_and_revoke_after_a_preview(): void
     {
-        $data = $this->payload(InstanceAdminServer::tool(CreateApiTokenTool::class, ['name' => 'agent']));
+        $data = $this->payload(InstanceAdminServer::tool(CreateApiTokenTool::class, ['name' => 'agent', 'confirm' => true]));
         $this->assertSame(TokenAbilities::PRODUCT, $data['token']['abilities']);
         $id = $data['token']['id'];
 
-        $response = InstanceAdminServer::tool(CreateApiTokenTool::class, ['name' => 'ops', 'abilities' => [TokenAbilities::INSTANCE_ADMIN]]);
+        $response = InstanceAdminServer::tool(CreateApiTokenTool::class, ['name' => 'ops', 'abilities' => [TokenAbilities::INSTANCE_ADMIN], 'confirm' => true]);
         $this->assertTrue($this->isError($response));
 
         $tokens = $this->payload(InstanceAdminServer::tool(ListApiTokensTool::class))['tokens'];
