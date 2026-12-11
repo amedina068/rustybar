@@ -51,7 +51,7 @@ class SqliteTransactionModeTest extends TestCase
         $this->assertSame('IMMEDIATE', config('database.connections.sqlite.transaction_mode'));
     }
 
-    #[RequiresPhp('>=8.4')]
+    #[RequiresPhp('>=8.4.0')]
     public function test_a_read_then_write_transaction_survives_a_write_of_another_connection(): void
     {
         $other = new PDO('sqlite:'.$this->file);
