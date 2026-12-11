@@ -132,7 +132,11 @@ const receivedAt = computed(() => {
             />
             <SecretField
                 label="Rollbar access token"
-                hint="post_server_item"
+                :hint="
+                    connection.rollbar.access_token_masked
+                        ? 'post_server_item. Only an owner or an admin can see it.'
+                        : 'post_server_item'
+                "
                 :value="connection.rollbar.access_token"
                 missing="This project has no active Rollbar server token."
             />

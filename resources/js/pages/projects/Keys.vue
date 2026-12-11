@@ -31,6 +31,8 @@ type Key = {
     name: string;
     kind: 'sentry' | 'rollbar';
     public_key: string;
+    // True for a post_server_item token that only an owner or an admin can see.
+    masked: boolean;
     scope: string | null;
     is_active: boolean;
     rate_limit_per_minute: number | null;
@@ -345,6 +347,12 @@ const scopeOptions = computed(() =>
                         label="the token"
                         :muted="!key.is_active"
                     />
+                    <p
+                        v-if="key.masked"
+                        class="mt-2 text-xs text-muted-foreground"
+                    >
+                        Only an owner or an admin can see this server token.
+                    </p>
                     <p
                         class="mt-2 flex flex-wrap gap-x-4 gap-y-1 font-mono text-xs text-muted-foreground"
                     >

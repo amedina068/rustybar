@@ -40,6 +40,8 @@ export type ProjectConnection = {
         // For rollbar.js: <app url>/api/1/item/
         item_url: string;
         access_token: string | null;
+        // True when only an owner or an admin can see the token.
+        access_token_masked?: boolean;
     };
 };
 
