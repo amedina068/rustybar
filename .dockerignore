@@ -32,3 +32,6 @@ resources/js/wayfinder
 tests
 docker-compose*.yml
 Dockerfile
+
+# The SDK compat suite runs next to the image, not in it.
+compat
