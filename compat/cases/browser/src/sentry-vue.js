@@ -3,7 +3,7 @@
 import * as Sentry from '@sentry/vue';
 import { createApp, h } from 'vue';
 
-import { config, install, makeBreadcrumbs, rejectUnhandled, secretContext, sleep } from './common.js';
+import { config, install, makeBreadcrumbs, rejectUnhandled, secretContext } from './common.js';
 
 function compatVueHandler() {
   throw new Error('compat vue handler failed');
@@ -28,14 +28,10 @@ app.mount('#app');
 
 install({
   async run(scenario, count) {
-    if (scenario === 'vue') {
+    // The driver clicks #vue-throw with Playwright after this step. A real
+    // click has no async callers in the stack, so the 10 errors are equal.
+    if (scenario === 'vue-breadcrumbs') {
       await makeBreadcrumbs();
-      // All clicks in one loop with no await, so that each error has the same
-      // stack in Firefox (see throwUncaught in common.js).
-      for (let i = 0; i < count; i++) {
-        document.getElementById('vue-throw').click();
-      }
-      await sleep(300);
     } else if (scenario === 'rejection') {
       await rejectUnhandled('vue', count);
     }

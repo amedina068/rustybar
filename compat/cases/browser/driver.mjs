@@ -19,7 +19,7 @@ const engines = { chromium, firefox, webkit };
 // The scenarios of each page, with the count of errors. compat/cases/browser/case.json has the same list.
 const scenarios = {
   'sentry-browser': [['uncaught', 10], ['rejection', 1]],
-  'sentry-vue': [['vue', 10], ['rejection', 1]],
+  'sentry-vue': [['vue-breadcrumbs', 1], ['click:#vue-throw', 10], ['rejection', 1]],
   'sentry-react': [['uncaught', 10], ['boundary', 1], ['rejection', 1]],
   'rollbar-js': [['uncaught', 10], ['rejection', 1]],
 };
@@ -82,7 +82,13 @@ async function visit(browser, tag, prefix, sdk, endpoints, steps) {
   await page.goto(`http://localhost:8000/${sdk}.html#${hash}`);
   await page.waitForFunction(() => window.compat && window.compat.ready, null, { timeout: 15000 });
   for (const [scenario, count] of steps) {
-    await page.evaluate(([s, n]) => window.compat.run(s, n), [scenario, count]);
+    if (scenario.startsWith('click:')) {
+      // A native click, as a user makes it.
+      for (let i = 0; i < count; i++) await page.click(scenario.slice(6));
+      await page.waitForTimeout(300);
+    } else {
+      await page.evaluate(([s, n]) => window.compat.run(s, n), [scenario, count]);
+    }
   }
   await page.evaluate(() => window.compat.flush());
   await page.waitForTimeout(300);
