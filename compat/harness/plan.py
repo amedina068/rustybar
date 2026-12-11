@@ -94,6 +94,9 @@ class Case:
     rate_limit_on: dict[str, str] = field(default_factory=dict)
     sdk_scenarios: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     sdk_names: dict[str, str] = field(default_factory=dict)
+    # A known SDK that does not read Retry-After: the reason, with the evidence.
+    # A matrix case can give a map of SDK name to reason.
+    sdk_ignores_retry_after: str | dict[str, str] = ""
     timeout: int = 600
 
     @classmethod
@@ -115,6 +118,7 @@ class Target:
     scenarios: list[dict[str, Any]]
     rate_limit: bool
     sdk: str
+    sdk_gap: str = ""
 
 
 def load_cases(folder: Path) -> list[Case]:
@@ -128,7 +132,8 @@ def load_cases(folder: Path) -> list[Case]:
 
 def expand(case: Case) -> list[Target]:
     if not case.matrix:
-        return [Target(case.name, case.name, case, "plain", {}, case.scenarios, case.rate_limit, case.sdk)]
+        gap = case.sdk_ignores_retry_after if isinstance(case.sdk_ignores_retry_after, str) else ""
+        return [Target(case.name, case.name, case, "plain", {}, case.scenarios, case.rate_limit, case.sdk, gap)]
     axes = list(case.matrix)
     targets = []
     for values in itertools.product(*(case.matrix[a] for a in axes)):
@@ -148,6 +153,11 @@ def expand(case: Case) -> list[Target]:
                 scenarios=scenarios,
                 rate_limit=limited,
                 sdk=case.sdk_names.get(sdk_key, sdk_key or case.sdk),
+                sdk_gap=(
+                    case.sdk_ignores_retry_after.get(sdk_key, "")
+                    if isinstance(case.sdk_ignores_retry_after, dict)
+                    else case.sdk_ignores_retry_after
+                ),
             )
         )
     return targets

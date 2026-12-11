@@ -97,6 +97,11 @@ class EventViewTest(unittest.TestCase):
         self.assertEqual(event.tags(), {"a": "b"})
         self.assertEqual(event.breadcrumb_messages(), ["m"])
 
+    def test_breadcrumb_text_includes_the_data_message_of_a_rollbar_manual_event(self):
+        payload = {"breadcrumbs": [{"category": "manual", "type": "default", "data": {"message": "compat breadcrumb"}}]}
+        event = store.EventView(payload, row={}, tags=[])
+        self.assertEqual(event.breadcrumb_messages(), ["manual compat breadcrumb"])
+
     def test_breadcrumb_text_includes_the_url_of_a_fetch_crumb(self):
         payload = {"breadcrumbs": [{"category": "fetch", "data": {"url": "/compat-fetch", "method": "GET"}}]}
         event = store.EventView(payload, row={}, tags=[])
@@ -166,35 +171,25 @@ class DbStoreTest(unittest.TestCase):
             """
         )
         self.store = store.DbStore(store.LocalSqlite(self.db))
+        self.db.execute("insert into projects (id, organization_id, name, slug) values (5, 1, 'p', 'p')")
+        self.db.execute(
+            "insert into project_keys (project_id, name, kind, public_key, scope) values (5, 'Server', 'rollbar', 'a1', 'post_server_item')"
+        )
 
-    def test_creates_a_project_with_a_sentry_key_and_two_rollbar_tokens(self):
-        project = self.store.create_project("php-sentry")
-        self.assertEqual(len(project.sentry_key), 32)
-        self.assertEqual(len(project.rollbar_token), 32)
-        self.assertEqual(len(project.rollbar_client_token), 32)
-        kinds = self.db.execute(
-            "select kind, scope from project_keys where project_id = ? order by kind, scope", (project.id,)
-        ).fetchall()
-        self.assertEqual(kinds, [("rollbar", "post_client_item"), ("rollbar", "post_server_item"), ("sentry", None)])
-
-    def test_project_slugs_are_unique(self):
-        first = self.store.create_project("same name")
-        second = self.store.create_project("same name")
-        self.assertNotEqual(first.id, second.id)
+    def test_adds_a_rollbar_client_token(self):
+        token = self.store.add_rollbar_client_token(5)
+        self.assertRegex(token, r"^[0-9a-f]{32}$")
+        rows = self.db.execute("select kind, scope from project_keys where public_key = ?", (token,)).fetchall()
+        self.assertEqual(rows, [("rollbar", "post_client_item")])
 
     def test_sets_the_rate_limit_of_the_keys(self):
-        project = self.store.create_project("limited")
-        self.store.set_key_rate_limit(project.id, 2)
-        limits = {
-            row[0]
-            for row in self.db.execute(
-                "select rate_limit_per_minute from project_keys where project_id = ?", (project.id,)
-            )
-        }
+        self.store.add_rollbar_client_token(5)
+        self.store.set_key_rate_limit(5, 2)
+        limits = {row[0] for row in self.db.execute("select rate_limit_per_minute from project_keys where project_id = 5")}
         self.assertEqual(limits, {2})
 
     def test_finds_issues_by_title_and_reads_their_events(self):
-        project = self.store.create_project("p")
+        project = store.Project(id=5, slug="p", dsn="", rollbar_endpoint="", rollbar_item_url="", rollbar_token="")
         payload = gzip.compress(json.dumps(sentry_like_payload()).encode())
         self.db.execute(
             "insert into issues (id, project_id, title, times_seen) values (7, ?, 'RuntimeException: compat boom', 2)",
@@ -220,8 +215,57 @@ class DbStoreTest(unittest.TestCase):
         self.assertEqual(events[0].frames()[1]["function"], "compatThrow")
 
     def test_quotes_text_values(self):
-        project = self.store.create_project("p")
-        self.assertEqual(self.store.issues(project.id, title_contains="it's"), [])
+        self.assertEqual(self.store.issues(5, title_contains="it's"), [])
+
+
+class ProxyUrlTest(unittest.TestCase):
+    def test_puts_the_proxy_prefix_after_the_host_of_a_dsn(self):
+        self.assertEqual(
+            store.route_through_proxy("http://abc@rustybar:8080/7", "php-sentry", "plain"),
+            "http://abc@rustybar:8080/c/php-sentry/plain/7",
+        )
+
+    def test_keeps_the_path_of_a_rollbar_url(self):
+        self.assertEqual(
+            store.route_through_proxy("http://rustybar:8080/api/1/item/", "t", "gzip"),
+            "http://rustybar:8080/c/t/gzip/api/1/item/",
+        )
+
+
+class InstanceTest(unittest.TestCase):
+    def test_creates_a_project_with_the_project_create_command(self):
+        calls = []
+
+        def artisan(args):
+            calls.append(args)
+            return {
+                "ok": True,
+                "data": {
+                    "project": {
+                        "id": 9,
+                        "slug": "compat-x",
+                        "dsn": "http://k@rustybar:8080/9",
+                        "rollbar": {
+                            "endpoint": "http://rustybar:8080/api/1/",
+                            "item_url": "http://rustybar:8080/api/1/item/",
+                            "access_token": "t" * 32,
+                        },
+                    }
+                },
+            }
+
+        project = store.Instance(artisan).create_project("compat x", platform="php")
+        self.assertEqual(calls[0], ["rustybar:project:create", "--name=compat x", "--platform=php", "--json"])
+        self.assertEqual((project.id, project.dsn, project.rollbar_token), (9, "http://k@rustybar:8080/9", "t" * 32))
+        self.assertEqual(project.rollbar_endpoint, "http://rustybar:8080/api/1/")
+        self.assertEqual(project.rollbar_item_url, "http://rustybar:8080/api/1/item/")
+
+    def test_a_failed_command_names_the_error(self):
+        def artisan(args):
+            return {"ok": False, "errors": [{"code": "no_organization", "message": "This instance has no organization."}]}
+
+        with self.assertRaisesRegex(store.StoreError, "no_organization"):
+            store.Instance(artisan).create_project("x")
 
 
 if __name__ == "__main__":

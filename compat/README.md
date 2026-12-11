@@ -15,7 +15,7 @@ harness/compat.py <── sqlite3 in rustybar-core ─────────�
 
 - `run.sh` runs the unit tests of the harness, then `harness/compat.py`.
 - `compose.yml` starts the rustybar image on a new volume and the recording proxy on the network `rustybar-compat`.
-- `harness/compat.py` creates the owner with `rustybar:install --json`. Then it creates one project for each target, and one more project with a rate-limited key for the 429 check. It runs each case container and checks the result.
+- `harness/compat.py` creates the owner with `rustybar:install --json`. Then it creates one project for each target with `rustybar:project:create --json`, and one more project with a rate-limited key for the 429 check. The DSN and the Rollbar URLs come from this output. A `post_client_item` token is added for rollbar.js. It runs each case container and checks the result.
 - `harness/proxy.py` sends each request to rustybar and writes one JSON line for each request. A failed check uses this log to name the request, for example "the SDK got 404 from POST /api/2/envelope/".
 - `harness/store.py` is the only code that reads the results. Today it reads the SQLite database in the container with `sqlite3`, and it decodes `events.payload`. When `/api/v1` exists, a second class with the same methods can read the API.
 
@@ -33,6 +33,8 @@ These are the checks of section 10 of the plan. Each target gets one row in the 
 | `dedupe` | 10 equal errors make 1 issue with `times_seen` 10 and 10 stored events. |
 | `rate_limit` | The key has a limit of 2 events each minute. After the first `429`, the SDK sends nothing until `Retry-After` is over. |
 | `case_run` | The case container stopped with exit code 0. This row shows only on a failure. |
+
+A cell can also show `gap`. A gap is a known limit of the SDK, not of rustybar, and it does not fail the run. The case file names the limit and its evidence. For example, `sdk_ignores_retry_after` in `case.json`: the `rate_limit` check then needs only the `429` with `Retry-After` from rustybar. The report lists each gap under the table.
 
 The `harness` row needs no SDK. It checks the install output, `GET /ingest/healthz` through the proxy, the proxy log, and a read of the database.
 
@@ -132,17 +134,18 @@ The environment of each case container:
 
 | Variable | Value |
 |---|---|
-| `COMPAT_SENTRY_DSN` | `http://<key>@rustybar:8080/c/<tag>/<mode>/<project id>` |
+| `COMPAT_SENTRY_DSN` | `project.dsn` with the proxy part: `http://<key>@rustybar:8080/c/<tag>/<mode>/<project id>` |
 | `COMPAT_ROLLBAR_TOKEN` | A token with the scope `post_server_item` |
 | `COMPAT_ROLLBAR_CLIENT_TOKEN` | A token with the scope `post_client_item` |
-| `COMPAT_ROLLBAR_ENDPOINT` | `http://rustybar:8080/c/<tag>/<mode>/api/1/`. A JavaScript SDK needs `item/` at the end. |
+| `COMPAT_ROLLBAR_ENDPOINT` | `project.rollbar.endpoint` (`.../api/1/`), for rollbar-php, rollbar-laravel and pyrollbar |
+| `COMPAT_ROLLBAR_ITEM_URL` | `project.rollbar.item_url` (`.../api/1/item/`), for rollbar.js and rollbar (Node) |
 | `COMPAT_LIMITED_*` | The same values for the rate-limited project |
 | `COMPAT_ENVIRONMENT`, `COMPAT_RELEASE` | `compat` and `<case>@1.0.0` |
 | `COMPAT_SECRET_PASSWORD`, `COMPAT_SECRET_COOKIE`, `COMPAT_SECRET_TOKEN` | The random secrets of the run |
 | `COMPAT_BURST` | The count of errors in the burst |
 | `COMPAT_TARGETS` | JSON with all of the values above for each target. A case with a matrix reads it. |
 
-The `/c/<tag>/<mode>` part of the URL is for the proxy. The proxy removes it before it sends the request to rustybar.
+The orchestrator puts the `/c/<tag>/<mode>` part into each URL after the host. It is for the proxy. The proxy removes it before it sends the request to rustybar.
 
 ## The weekly run
 

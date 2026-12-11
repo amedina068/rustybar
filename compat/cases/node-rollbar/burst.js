@@ -15,7 +15,7 @@ watchConsole({ prefix: 'SDK-LOG' });
 
 const rollbar = new Rollbar({
   accessToken: token,
-  endpoint: `${process.env.COMPAT_LIMITED_ROLLBAR_ENDPOINT}item/`,
+  endpoint: process.env.COMPAT_LIMITED_ROLLBAR_ITEM_URL,
   environment: process.env.COMPAT_ENVIRONMENT || 'compat',
   ignoreDuplicateErrors: false,
   verbose: true,

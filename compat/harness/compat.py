@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from harness import checks, plan
-from harness.store import DbStore, DockerSqlite, StoreError
+from harness.store import DbStore, DockerSqlite, Instance, Project, StoreError, docker_artisan, route_through_proxy
 
 COMPAT = Path(__file__).resolve().parents[1]
 REPO = COMPAT.parent
@@ -154,10 +154,13 @@ def harness_checks(run: Run, envelope: dict[str, Any], store: DbStore, ready_sec
         problems.append(f"ok is {envelope.get('ok')!r}, errors: {envelope.get('errors')}")
     if not re.match(r"^https?://[0-9a-f]{32}@[^/]+/(.*/)?\d+$", project.get("dsn") or ""):
         problems.append(f"project.dsn is {project.get('dsn')!r}, expected http://<32 hex>@host/<id>")
-    if not re.match(r"^[0-9a-f]{32}$", project.get("rollbar_access_token") or ""):
-        problems.append("project.rollbar_access_token is not 32 hex characters")
-    if not str(project.get("rollbar_endpoint") or "").endswith("/api/1/item/"):
-        problems.append(f"project.rollbar_endpoint is {project.get('rollbar_endpoint')!r}")
+    rollbar = project.get("rollbar") or {}
+    if not re.match(r"^[0-9a-f]{32}$", rollbar.get("access_token") or ""):
+        problems.append("project.rollbar.access_token is not 32 hex characters")
+    if not str(rollbar.get("endpoint") or "").endswith("/api/1/"):
+        problems.append(f"project.rollbar.endpoint is {rollbar.get('endpoint')!r}, expected <app url>/api/1/")
+    if str(rollbar.get("item_url") or "") != str(rollbar.get("endpoint") or "") + "item/":
+        problems.append(f"project.rollbar.item_url is {rollbar.get('item_url')!r}, expected <endpoint>item/")
     result = (
         checks.Result(checks.FAIL, "; ".join(problems))
         if problems
@@ -166,14 +169,21 @@ def harness_checks(run: Run, envelope: dict[str, Any], store: DbStore, ready_sec
     run.add(target, sdk, "install", "install", result)
 
     probe = (
-        "import urllib.request;"
-        "r=urllib.request.urlopen('http://rustybar:8080/ingest/healthz',timeout=10);"
-        "print(r.status, r.read().decode()[:200])"
+        "import json,urllib.request,urllib.error\n"
+        "try:\n"
+        "    r=urllib.request.urlopen('http://rustybar:8080/ingest/healthz',timeout=10); code=r.status; body=r.read()\n"
+        "except urllib.error.HTTPError as e:\n"
+        "    code=e.code; body=e.read()\n"
+        "print(json.dumps({'status': code, 'body': body.decode('utf-8','replace')}))"
     )
     result = sh(["docker", "run", "--rm", "--network", NETWORK, "rustybar-compat-proxy:local", "python3", "-c", probe], check=False, timeout=60)
-    ok = result.returncode == 0 and result.stdout.startswith("200")
-    message = result.stdout.strip()[:120] if ok else f"GET /ingest/healthz through the proxy failed: {(result.stdout + result.stderr).strip()[-200:]}"
-    run.add(target, sdk, "healthz", "healthz", checks.Result(checks.PASS if ok else checks.FAIL, message))
+    try:
+        answer = json.loads(result.stdout)
+        body = json.loads(answer["body"])
+        health = checks.health(answer["status"], body)
+    except (json.JSONDecodeError, KeyError) as error:
+        health = checks.Result(checks.FAIL, f"GET /ingest/healthz through the proxy failed: {(result.stdout + result.stderr).strip()[-200:]} ({error})")
+    run.add(target, sdk, "healthz", "healthz", health)
 
     logged = [r for r in read_proxy_log(run) if r["path"] == "/ingest/healthz"]
     ok = bool(logged) and logged[-1]["status"] == 200
@@ -211,13 +221,15 @@ def build_case(case: plan.Case, latest: bool) -> tuple[str, str | None]:
     return image, None
 
 
-def target_endpoints(target: plan.Target, project, tag: str) -> dict[str, Any]:
+def target_endpoints(target: plan.Target, project: Project, tag: str) -> dict[str, Any]:
+    """The values of rustybar:project:create (connectionDetails), with the proxy prefix in each URL."""
     return {
         "project_id": project.id,
-        "sentry_dsn": f"http://{project.sentry_key}@rustybar:8080/c/{tag}/{target.mode}/{project.id}",
+        "sentry_dsn": route_through_proxy(project.dsn, tag, target.mode),
         "rollbar_token": project.rollbar_token,
         "rollbar_client_token": project.rollbar_client_token,
-        "rollbar_endpoint": f"{BASE_URL}/c/{tag}/{target.mode}/api/1/",
+        "rollbar_endpoint": route_through_proxy(project.rollbar_endpoint, tag, target.mode),
+        "rollbar_item_url": route_through_proxy(project.rollbar_item_url, tag, target.mode),
     }
 
 
@@ -240,6 +252,7 @@ def case_environment(case: plan.Case, targets: list[dict[str, Any]], secret: dic
                 "COMPAT_ROLLBAR_TOKEN": first["rollbar_token"],
                 "COMPAT_ROLLBAR_CLIENT_TOKEN": first["rollbar_client_token"],
                 "COMPAT_ROLLBAR_ENDPOINT": first["rollbar_endpoint"],
+                "COMPAT_ROLLBAR_ITEM_URL": first["rollbar_item_url"],
             }
         )
         limited = first.get("limited")
@@ -249,6 +262,7 @@ def case_environment(case: plan.Case, targets: list[dict[str, Any]], secret: dic
                     "COMPAT_LIMITED_SENTRY_DSN": limited["sentry_dsn"],
                     "COMPAT_LIMITED_ROLLBAR_TOKEN": limited["rollbar_token"],
                     "COMPAT_LIMITED_ROLLBAR_ENDPOINT": limited["rollbar_endpoint"],
+                    "COMPAT_LIMITED_ROLLBAR_ITEM_URL": limited["rollbar_item_url"],
                 }
             )
     return env
@@ -353,10 +367,16 @@ def check_target(
 
     if target.rate_limit:
         limited = [r for r in records if r["tag"] == f"{target.tag}.limited"]
-        run.add(tid, sdk, "burst", "rate_limit", checks.rate_limit(limited))
+        run.add(tid, sdk, "burst", "rate_limit", checks.rate_limit(limited, target.sdk_gap))
 
 
-def run_cases(run: Run, store: DbStore, targets: list[plan.Target], images: dict[str, tuple[str, str | None]]) -> None:
+def new_project(instance: Instance, store: DbStore, name: str) -> Project:
+    project = instance.create_project(name)
+    project.rollbar_client_token = store.add_rollbar_client_token(project.id)
+    return project
+
+
+def run_cases(run: Run, store: DbStore, instance: Instance, targets: list[plan.Target], images: dict[str, tuple[str, str | None]]) -> None:
     secret = {
         "password": f"rbc-password-{secrets.token_hex(6)}",
         "cookie": f"rbc-cookie-{secrets.token_hex(6)}",
@@ -369,11 +389,11 @@ def run_cases(run: Run, store: DbStore, targets: list[plan.Target], images: dict
     infos: dict[str, dict[str, Any]] = {}
     log(f"Create the projects of {len(targets)} targets.")
     for target in targets:
-        project = store.create_project(f"compat {target.tag}")
+        project = new_project(instance, store, f"compat {target.tag}")
         info = target_endpoints(target, project, target.tag)
         info.update({"id": target.id, "tag": target.tag, "mode": target.mode, "axes": target.axes, "limited": None})
         if target.rate_limit:
-            limited = store.create_project(f"compat {target.tag} limited")
+            limited = new_project(instance, store, f"compat {target.tag} limited")
             store.set_key_rate_limit(limited.id, KEY_RATE_LIMIT)
             info["limited"] = target_endpoints(target, limited, f"{target.tag}.limited")
         infos[target.id] = info
@@ -406,7 +426,7 @@ def run_cases(run: Run, store: DbStore, targets: list[plan.Target], images: dict
 
 def summarize(rows: list[Row]) -> list[dict[str, Any]]:
     table: dict[str, dict[str, Any]] = {}
-    rank = {checks.SKIP: 0, checks.PASS: 1, checks.FAIL: 2}
+    rank = {checks.SKIP: 0, checks.PASS: 1, checks.GAP: 2, checks.FAIL: 3}
     for row in rows:
         entry = table.setdefault(row.target, {"target": row.target, "sdk": row.sdk, "cells": {}, "failures": []})
         current = entry["cells"].get(row.check)
@@ -420,7 +440,7 @@ def summarize(rows: list[Row]) -> list[dict[str, Any]]:
 def markdown(run: Run) -> str:
     summary = summarize(run.rows)
     columns = [c for c in ["install", "healthz", "proxy_log", "db_read", *CHECK_NAMES, "case_run"] if any(c in s["cells"] for s in summary)]
-    symbol = {checks.PASS: "pass", checks.FAIL: "**FAIL**", checks.SKIP: "skip", None: "-"}
+    symbol = {checks.PASS: "pass", checks.FAIL: "**FAIL**", checks.SKIP: "skip", checks.GAP: "gap", None: "-"}
     lines = [
         f"Image: `{run.image}`. SDK versions: {'latest' if run.latest else 'pinned (compat/versions.lock)'}. Start: {run.started}.",
         "",
@@ -440,6 +460,12 @@ def markdown(run: Run) -> str:
             for failure in list(dict.fromkeys(entry["failures"]))[:8]:
                 lines.append(f"  - {failure}")
         lines += ["", "</details>", ""]
+    gaps = [r for r in run.rows if r.status == checks.GAP]
+    if gaps:
+        lines += ["Known SDK gaps (not a failure of rustybar):", ""]
+        for row in gaps:
+            lines.append(f"- {row.target}, {row.check}: {row.message}")
+        lines.append("")
     if run.versions:
         lines += ["SDK versions that the cases reported:", ""]
         for case, versions in sorted(run.versions.items()):
@@ -521,7 +547,7 @@ def main(argv: list[str]) -> int:
         store = DbStore(DockerSqlite(CORE))
         harness_checks(run, envelope, store, ready)
         if run_targets:
-            run_cases(run, store, run_targets, builds)
+            run_cases(run, store, Instance(docker_artisan(CORE)), run_targets, builds)
     except (SuiteError, StoreError) as error:
         log(str(error))
         run.notes.append(f"The suite stopped: {error}")

@@ -1,21 +1,34 @@
 {
-  "$comment": "Rollbar has no tags. The breadcrumb is a Rollbar telemetry event. rollbar-php puts the function name on the frame of the call (index.php), not on the frame of the throw, so the context is the call line.",
+  "$comment": "Rollbar has no tags. The breadcrumb is a Rollbar telemetry event. rollbar-php puts the function name on the frame of the call (index.php), not on the frame of the throw, so the context is the call line. The frame of the throw has no function, so the culprit is its file name (docs/event-model.md: function, else module, else filename).",
   "name": "php-rollbar",
   "sdk": "rollbar/rollbar",
   "protocol": "rollbar",
   "rate_limit": true,
+  "sdk_ignores_retry_after": "rollbar/rollbar 4.2.1 has no 429 handling: the CurlSender returns the response, and the SDK sends the next item at once.",
   "timeout": 300,
   "scenarios": [
     {
       "id": "checkout",
       "title": "compat rollbar-php checkout failed",
-      "culprit": ["compat_checkout", "/compat/checkout"],
+      "culprit": [
+        "compat_checkout",
+        "/compat/checkout",
+        "compat.php"
+      ],
       "level": "error",
       "count": 10,
-      "stacktrace": {"function": "compat_checkout", "context": "compat_checkout()"},
-      "breadcrumbs": ["compat breadcrumb"],
+      "stacktrace": {
+        "function": "compat_checkout",
+        "context": "compat_checkout()"
+      },
+      "breadcrumbs": [
+        "compat breadcrumb"
+      ],
       "user": "compat-user-1",
-      "request": {"url": "/compat/checkout", "method": "POST"}
+      "request": {
+        "url": "/compat/checkout",
+        "method": "POST"
+      }
     }
   ]
 }

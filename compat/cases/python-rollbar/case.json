@@ -4,17 +4,28 @@
   "sdk": "pyrollbar",
   "protocol": "rollbar",
   "rate_limit": true,
+  "sdk_ignores_retry_after": "pyrollbar 1.5.0 logs 'Rollbar: over rate limit, data was dropped.' (rollbar/__init__.py, _parse_response) and sends the next item at once.",
   "timeout": 300,
   "scenarios": [
     {
       "id": "checkout",
       "title": "compat pyrollbar checkout failed",
-      "culprit": ["compat_checkout", "/compat/checkout", "checkout"],
+      "culprit": [
+        "compat_checkout",
+        "/compat/checkout",
+        "checkout"
+      ],
       "level": "error",
       "count": 10,
-      "stacktrace": {"function": "compat_checkout", "context": "raise CompatCheckoutError"},
+      "stacktrace": {
+        "function": "compat_checkout",
+        "context": "raise CompatCheckoutError"
+      },
       "user": "compat-user-1",
-      "request": {"url": "/compat/checkout", "method": "POST"}
+      "request": {
+        "url": "/compat/checkout",
+        "method": "POST"
+      }
     }
   ]
 }

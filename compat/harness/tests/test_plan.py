@@ -86,6 +86,15 @@ class TargetsTest(unittest.TestCase):
         self.assertEqual(sum(t.rate_limit for t in targets), 2)
         self.assertEqual(targets[1].mode, "gzip")
 
+    def test_a_known_sdk_gap_can_name_one_sdk_of_the_matrix(self):
+        case = self.case(
+            matrix={"sdk": ["sentry-browser", "rollbar-js"], "browser": ["chromium"], "variant": ["plain"]},
+            sdk_ignores_retry_after={"rollbar-js": "no 429 handling"},
+        )
+        gaps = {t.axes["sdk"]: t.sdk_gap for t in plan.expand(case)}
+        self.assertEqual(gaps, {"sentry-browser": "", "rollbar-js": "no 429 handling"})
+        self.assertEqual(plan.expand(self.case(sdk_ignores_retry_after="all"))[0].sdk_gap, "all")
+
     def test_filters_select_targets_by_case_or_by_prefix(self):
         case = self.case(matrix={"sdk": ["a", "b"], "browser": ["chromium"], "variant": ["plain"]})
         targets = plan.expand(case)

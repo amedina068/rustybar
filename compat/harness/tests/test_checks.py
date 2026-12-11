@@ -69,6 +69,16 @@ class RateLimitTest(unittest.TestCase):
         self.assertEqual(result.status, "fail")
         self.assertIn("2 more requests", result.message)
 
+    def test_an_sdk_that_does_not_wait_is_a_known_gap(self):
+        records = [record(1, 429, retry_after="60"), record(2, 429, retry_after="59")]
+        result = checks.rate_limit(records, sdk_gap="the SDK has no 429 handling")
+        self.assertEqual(result.status, "gap")
+        self.assertIn("the SDK has no 429 handling", result.message)
+
+    def test_a_known_gap_still_needs_the_429_of_rustybar(self):
+        result = checks.rate_limit([record(1, 200)], sdk_gap="x")
+        self.assertEqual(result.status, "fail")
+
     def test_ignores_preflight_requests(self):
         records = [record(1, 429, retry_after="60"), record(2, 204, method="OPTIONS")]
         self.assertEqual(checks.rate_limit(records).status, "pass")
@@ -187,6 +197,25 @@ class CountTest(unittest.TestCase):
     def test_fails_with_a_wrong_count(self):
         result = checks.count([{"id": 1, "times_seen": 7}], 10, 7)
         self.assertIn("times_seen is 7", result.message)
+
+
+class HealthTest(unittest.TestCase):
+    BODY = {
+        "status": "ok",
+        "version": "0.1.0",
+        "database": {"driver": "sqlite", "status": "ok"},
+        "ingest": {"spool": {"full": False, "pending_events": 0}, "last_minute": {"accepted": 0}, "totals": {"accepted": 0}},
+    }
+
+    def test_passes_with_the_documented_json(self):
+        self.assertEqual(checks.health(200, self.BODY).status, "pass")
+
+    def test_names_each_wrong_field(self):
+        body = {"status": "fail", "database": {"status": "fail"}, "ingest": {"spool": {"full": True}}}
+        result = checks.health(503, body)
+        self.assertEqual(result.status, "fail")
+        for word in ("503", "status", "database", "spool", "last_minute"):
+            self.assertIn(word, result.message)
 
 
 if __name__ == "__main__":

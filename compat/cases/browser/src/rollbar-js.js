@@ -8,7 +8,7 @@ import { config, install, makeBreadcrumbs, rejectUnhandled, secretContext, sleep
 
 const rollbar = new Rollbar({
   accessToken: config.token,
-  endpoint: `${config.endpoint}item/`,
+  endpoint: config.itemUrl,
   environment: config.environment,
   captureUncaught: true,
   captureUnhandledRejections: true,

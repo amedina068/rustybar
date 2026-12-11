@@ -17,6 +17,7 @@ import gzip
 import json
 import secrets
 import subprocess
+import urllib.parse
 import zlib
 from dataclasses import dataclass
 from typing import Any
@@ -152,7 +153,8 @@ class EventView:
             parts = [crumb.get("category") or crumb.get("type") or ""]
             body = crumb.get("body") if isinstance(crumb.get("body"), dict) else {}
             data = crumb.get("data") if isinstance(crumb.get("data"), dict) else {}
-            message = crumb.get("message") or body.get("message")
+            # A Rollbar telemetry event of another type keeps its text in data.message.
+            message = crumb.get("message") or body.get("message") or data.get("message")
             if message:
                 parts.append(str(message))
             url = data.get("url") or body.get("url")
@@ -188,11 +190,68 @@ class EventView:
 
 @dataclass
 class Project:
+    """A project with the values that an SDK needs, from connectionDetails() of the app."""
+
     id: int
     slug: str
-    sentry_key: str
+    dsn: str
+    rollbar_endpoint: str
+    rollbar_item_url: str
     rollbar_token: str
-    rollbar_client_token: str
+    rollbar_client_token: str = ""
+
+
+def route_through_proxy(url: str, tag: str, mode: str) -> str:
+    """Puts /c/<tag>/<mode> after the host of a URL, so that the SDK sends through the proxy.
+
+    http://key@rustybar:8080/7       -> http://key@rustybar:8080/c/<tag>/<mode>/7
+    http://rustybar:8080/api/1/item/ -> http://rustybar:8080/c/<tag>/<mode>/api/1/item/
+    """
+    parts = urllib.parse.urlsplit(url)
+    return urllib.parse.urlunsplit(parts._replace(path=f"/c/{tag}/{mode}{parts.path}"))
+
+
+class Instance:
+    """Runs the agent CLI of the app (php artisan rustybar:* --json) in the rustybar container."""
+
+    def __init__(self, artisan):
+        self.artisan = artisan
+
+    def create_project(self, name: str, platform: str | None = None) -> Project:
+        args = ["rustybar:project:create", f"--name={name}"]
+        if platform:
+            args.append(f"--platform={platform}")
+        envelope = self.artisan(args + ["--json"])
+        if not envelope.get("ok"):
+            errors = "; ".join(f"{e.get('code')}: {e.get('message')}" for e in envelope.get("errors") or [])
+            raise StoreError(f"rustybar:project:create failed: {errors or envelope}")
+        project = envelope["data"]["project"]
+        rollbar = project.get("rollbar") or {}
+        return Project(
+            id=int(project["id"]),
+            slug=str(project.get("slug", "")),
+            dsn=str(project.get("dsn") or ""),
+            rollbar_endpoint=str(rollbar.get("endpoint") or ""),
+            rollbar_item_url=str(rollbar.get("item_url") or ""),
+            rollbar_token=str(rollbar.get("access_token") or ""),
+        )
+
+
+def docker_artisan(container: str):
+    """An artisan runner for Instance: php artisan <args> in the container, JSON on stdout."""
+
+    def run(args: list[str]) -> dict[str, Any]:
+        result = subprocess.run(
+            ["docker", "exec", container, "php", "artisan", *args], capture_output=True, text=True, timeout=120
+        )
+        try:
+            return json.loads(result.stdout)
+        except json.JSONDecodeError as error:
+            raise StoreError(
+                f"php artisan {args[0]} did not write JSON (exit {result.returncode}): {(result.stdout + result.stderr)[:300]}"
+            ) from error
+
+    return run
 
 
 def quote(value: Any) -> str:
@@ -243,39 +302,22 @@ class DockerSqlite:
 
 
 class DbStore:
-    """Creates the test projects and reads the issues and events of rustybar."""
+    """Adds keys, sets key rate limits, and reads the issues and events of rustybar."""
 
     def __init__(self, sql):
         self.sql = sql
 
     # Setup -------------------------------------------------------------
 
-    def create_project(self, name: str, platform: str | None = None) -> Project:
-        organization = self.sql.query("select min(id) as id from organizations")
-        if not organization or organization[0]["id"] is None:
-            raise StoreError("The database has no organization. Run rustybar:install first.")
-        organization_id = int(organization[0]["id"])
-        slug = f"{name.lower().replace(' ', '-')[:40]}-{secrets.token_hex(3)}"
-        sentry_key, server_token, client_token = (secrets.token_hex(16) for _ in range(3))
-        now = "datetime('now')"
-        keys = [
-            ("Compat Sentry", "sentry", sentry_key, None),
-            ("Compat Rollbar server", "rollbar", server_token, "post_server_item"),
-            ("Compat Rollbar client", "rollbar", client_token, "post_client_item"),
-        ]
-        statements = [
-            "insert into projects (organization_id, name, slug, platform, created_at, updated_at) values "
-            f"({organization_id}, {quote(name)}, {quote(slug)}, {quote(platform)}, {now}, {now});"
-        ]
-        for key_name, kind, public_key, scope in keys:
-            statements.append(
-                "insert into project_keys (project_id, name, kind, public_key, scope, is_active, created_at, updated_at) "
-                f"select id, {quote(key_name)}, {quote(kind)}, {quote(public_key)}, {quote(scope)}, 1, {now}, {now} "
-                f"from projects where slug = {quote(slug)};"
-            )
-        self.sql.execute("\n".join(statements))
-        row = self.sql.query(f"select id from projects where slug = {quote(slug)}")
-        return Project(int(row[0]["id"]), slug, sentry_key, server_token, client_token)
+    def add_rollbar_client_token(self, project_id: int) -> str:
+        """Adds a post_client_item token for rollbar.js, as the keys page of the dashboard does."""
+        token = secrets.token_hex(16)
+        self.sql.execute(
+            "insert into project_keys (project_id, name, kind, public_key, scope, is_active, created_at, updated_at) "
+            f"values ({int(project_id)}, 'Compat browser token', 'rollbar', {quote(token)}, 'post_client_item', 1, "
+            "datetime('now'), datetime('now'));"
+        )
+        return token
 
     def set_key_rate_limit(self, project_id: int, per_minute: int) -> None:
         self.sql.execute(

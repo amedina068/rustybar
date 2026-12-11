@@ -30,10 +30,12 @@ install({
   async run(scenario, count) {
     if (scenario === 'vue') {
       await makeBreadcrumbs();
+      // All clicks in one loop with no await, so that each error has the same
+      // stack in Firefox (see throwUncaught in common.js).
       for (let i = 0; i < count; i++) {
         document.getElementById('vue-throw').click();
-        await sleep(60);
       }
+      await sleep(300);
     } else if (scenario === 'rejection') {
       await rejectUnhandled('vue', count);
     }

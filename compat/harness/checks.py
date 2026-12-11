@@ -13,6 +13,8 @@ from typing import Any, Iterable
 from harness.store import EventView
 
 PASS, FAIL, SKIP = "pass", "fail", "skip"
+# A known limit of the SDK, not of rustybar. The case file names it. It does not fail the run.
+GAP = "gap"
 
 
 @dataclass
@@ -60,8 +62,12 @@ def transport(records: list[dict[str, Any]], sdk_errors: list[str]) -> Result:
     return Result(PASS, f"{len(_sends(records))} requests, all 2xx")
 
 
-def rate_limit(records: list[dict[str, Any]]) -> Result:
-    """After a 429, the SDK sends nothing until Retry-After is over."""
+def rate_limit(records: list[dict[str, Any]], sdk_gap: str = "") -> Result:
+    """After a 429, the SDK sends nothing until Retry-After is over.
+
+    sdk_gap names a known SDK that does not read Retry-After. Then the check
+    needs only the 429 with Retry-After from rustybar.
+    """
     sends = sorted(_sends(records), key=lambda r: r["ts"])
     first = next((r for r in sends if r.get("status") == 429), None)
     if first is None:
@@ -74,6 +80,12 @@ def rate_limit(records: list[dict[str, Any]]) -> Result:
         return Result(FAIL, f"The 429 from {first['path']} has no valid Retry-After header ({retry_after!r}).")
     window_end = first["ts"] + seconds
     early = [r for r in sends if first["ts"] < r["ts"] < window_end]
+    if early and sdk_gap:
+        return Result(
+            GAP,
+            f"rustybar sent 429 with Retry-After {seconds:g} s. The SDK sent {len(early)} more requests in the "
+            f"window: {sdk_gap}",
+        )
     if early:
         return Result(
             FAIL,
@@ -193,3 +205,25 @@ def count(issues: list[dict[str, Any]], expected: int, events_stored: int) -> Re
     if seen != expected or events_stored != expected:
         return Result(FAIL, f"times_seen is {seen} and {events_stored} events are stored, expected {expected}.")
     return Result(PASS, f"1 issue, times_seen {seen}")
+
+
+def health(status: int | None, body: Any) -> Result:
+    """GET /ingest/healthz answers the JSON of docs/ingest-health.md."""
+    body = body if isinstance(body, dict) else {}
+    ingest = body.get("ingest") if isinstance(body.get("ingest"), dict) else {}
+    spool = ingest.get("spool") if isinstance(ingest.get("spool"), dict) else {}
+    problems = []
+    if status != 200:
+        problems.append(f"the status code is {status}, expected 200")
+    if body.get("status") != "ok":
+        problems.append(f"status is {body.get('status')!r}, expected 'ok'")
+    if (body.get("database") or {}).get("status") != "ok":
+        problems.append(f"database.status is {(body.get('database') or {}).get('status')!r}, expected 'ok'")
+    if spool.get("full") is not False:
+        problems.append(f"ingest.spool.full is {spool.get('full')!r}, expected false")
+    for key in ("last_minute", "totals"):
+        if not isinstance(ingest.get(key), dict):
+            problems.append(f"ingest.{key} is missing")
+    if problems:
+        return Result(FAIL, "GET /ingest/healthz: " + "; ".join(problems))
+    return Result(PASS, f"ok, version {body.get('version')}, {spool.get('pending_events', 0)} pending events")

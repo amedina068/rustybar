@@ -15,7 +15,7 @@ watchConsole({ prefix: 'SDK-ERROR' });
 
 const rollbar = new Rollbar({
   accessToken: process.env.COMPAT_ROLLBAR_TOKEN,
-  endpoint: `${process.env.COMPAT_ROLLBAR_ENDPOINT}item/`,
+  endpoint: process.env.COMPAT_ROLLBAR_ITEM_URL,
   environment: process.env.COMPAT_ENVIRONMENT || 'compat',
   payload: { code_version: process.env.COMPAT_RELEASE || 'node-rollbar@1.0.0', server: { root: '/app' } },
   ignoreDuplicateErrors: false,

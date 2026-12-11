@@ -73,6 +73,7 @@ async function visit(browser, tag, prefix, sdk, endpoints, steps) {
     dsn: endpoints.sentry_dsn,
     token: endpoints.rollbar_client_token,
     endpoint: endpoints.rollbar_endpoint,
+    itemUrl: endpoints.rollbar_item_url,
     environment: env.COMPAT_ENVIRONMENT || 'compat',
     release: env.COMPAT_RELEASE || 'browser@1.0.0',
     secrets,

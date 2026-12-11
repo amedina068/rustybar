@@ -31,11 +31,14 @@ export function compatRejection(label) {
 }
 
 // Throws in a timer, so that the global error handler of the SDK gets it.
+// The loop schedules all timers before it waits. Firefox puts the async
+// callers of a timer in the stack, so a timer scheduled after an await has
+// other frames, and the errors are then not equal.
 export async function throwUncaught(label, count) {
   for (let i = 0; i < count; i++) {
-    setTimeout(() => compatUncaught(label), 0);
-    await sleep(60);
+    setTimeout(() => compatUncaught(label), i * 60);
   }
+  await sleep(count * 60 + 200);
 }
 
 export async function rejectUnhandled(label, count) {

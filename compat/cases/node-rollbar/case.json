@@ -1,5 +1,5 @@
 {
-  "$comment": "Rollbar has no tags. The breadcrumb is a Rollbar telemetry event.",
+  "$comment": "Rollbar has no tags. The breadcrumb is a Rollbar telemetry event. rollbar 4.2.1 sends no source line (code) for a frame of an ES module (file:// URL), so the case does not check the context.",
   "name": "node-rollbar",
   "sdk": "rollbar (Node)",
   "protocol": "rollbar",
@@ -9,13 +9,24 @@
     {
       "id": "checkout",
       "title": "compat node rollbar checkout failed",
-      "culprit": ["compatCheckout", "/compat/checkout"],
+      "culprit": [
+        "compatCheckout",
+        "/compat/checkout"
+      ],
       "level": "error",
       "count": 10,
-      "stacktrace": {"function": "compatCheckout", "context": "throw new CompatCheckoutError", "vendor_frames": true},
-      "breadcrumbs": ["compat breadcrumb"],
+      "stacktrace": {
+        "function": "compatCheckout",
+        "vendor_frames": true
+      },
+      "breadcrumbs": [
+        "compat breadcrumb"
+      ],
       "user": "compat-user-1",
-      "request": {"url": "/compat/checkout", "method": "POST"}
+      "request": {
+        "url": "/compat/checkout",
+        "method": "POST"
+      }
     }
   ]
 }
