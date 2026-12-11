@@ -148,7 +148,7 @@ Organization ─┬─< organization_user >─ User
                                       └─< IssueComment, IssueActivity
 ```
 
-`main` has the models `User`, `Organization`, `Project` and `ProjectKey`. The M1 contract stream adds the other models and `App\Support\EventPayload`, which decodes the payload blob. Check this section after the merge.
+Each table has an Eloquent model in `app/Models`. `OrganizationInvitation` holds the open invitations of an organization. `App\Support\EventPayload` decodes the payload blob of an event.
 
 ---
 
@@ -158,6 +158,8 @@ Organization ─┬─< organization_user >─ User
 
 - `Instance\CreateInstanceOwner`: creates the owner, the first organization and the first project. The setup page and `rustybar:install` both use it. `createFirstOwner()` takes a cache lock and checks again in the transaction, so two requests cannot make two owners.
 - `Projects\CreateProject`: creates a project with a Sentry key and a Rollbar `post_server_item` token, so an SDK can send at once.
+- `Organizations\InviteMember`: makes an invitation link (7 days) for an email and a role. The Members page and the `invite-user` MCP tool use it. The table keeps only the SHA-256 of the token.
+- `Issues\*`: resolve, unresolve, mute, assign and comment on an issue. The dashboard, the REST API and the MCP server use the same actions.
 - `Fortify\CreateNewUser`, `Fortify\ResetUserPassword`: the Fortify actions of the starter kit.
 
 ### Support (`app/Support`)
@@ -173,7 +175,7 @@ Organization ─┬─< organization_user >─ User
 
 `main` has `rustybar:install` (`--prepare`, `--json`) and `rustybar:setup-url`. `Concerns\WritesJsonOutput` writes the JSON shape of the agent contract: `{"ok":true,"command":"...","schema":1,"data":{},"errors":[]}`. The exit codes are `0` success, `1` failed, `2` bad input and `3` conflict.
 
-The M1 agent stream builds this part. Check this section after the merge. The plan adds `rustybar:status`, `rustybar:doctor [--fix]`, `rustybar:token:create|list|revoke`, `rustybar:mcp:connect`, `rustybar:user:list` and `rustybar:user:password`, all with `--json`.
+The other commands are `rustybar:status`, `rustybar:doctor [--fix]`, `rustybar:token:create|list|revoke`, `rustybar:mcp:connect`, `rustybar:user:list`, `rustybar:user:password`, `rustybar:project:create|list|keys`, `rustybar:demo`, `rustybar:prune`, `rustybar:issues:unmute`, `rustybar:alerts:dispatch` and `rustybar:openapi`. Run `php artisan list rustybar` for the full list.
 
 ### Listeners
 
@@ -246,13 +248,15 @@ Each project stores its `grouping_version`. A new version does not split the exi
 | `GET, POST /setup` | The first-run page. `guest` and `throttle:10,1` middleware. |
 | `GET, POST /register` | Goes to `/setup` on a new instance. After that, 404. There is no public sign-up. |
 | `GET /login/link/{user}/{nonce}` | The one-time login link of `rustybar:install`. |
-| `GET /dashboard` | The dashboard. `auth` and `verified` middleware. |
+| `GET /dashboard` | Goes to `/projects`. `auth` and `verified` middleware. |
+| `/projects`, `/members`, `/channels` | The projects of the organization, the members and the invitations, and the notification channels. |
+| `/projects/{project}/...` | The issues, an issue page, the releases, the alert rules, the keys and the settings of one project. |
 | `GET /projects/{project}/first-event` | The first-run page of a project (`Projects\FirstEventController`). It answers 404 for a user of another organization. |
 | `/settings/*` | Profile, security (password, two-factor, passkeys) and appearance. |
 
 Fortify adds the login, logout, password reset, email verification, two-factor and passkey routes.
 
-The M1 app stream adds the issue pages, the event pages, the project settings, the keys, the releases, the alert rules, the channels and the REST API under `/api/v1`. The M1 agent stream adds the MCP servers in `routes/ai.php`. Check this section after the merge.
+`routes/api.php` has the REST API under `/api/v1`, with Sanctum tokens. `routes/ai.php` has the product MCP server at `/mcp`, the instance-admin MCP server (`rustybar-admin`, stdio, and `/mcp/admin` only when `MCP_ADMIN_ENABLED=true`), `/llms.txt` and `/skill.md`.
 
 ### Ingest routes (NGINX)
 
@@ -276,11 +280,11 @@ The M1 app stream adds the issue pages, the event pages, the project settings, t
 ## Authentication & Authorization
 
 - Fortify handles the login, password reset, email verification, two-factor authentication and passkeys.
-- Public registration is off (`config/fortify.php`). The setup page creates the owner. New users join by invitation.
+- Public registration is off (`config/fortify.php`). The setup page creates the owner. An owner or an admin invites other people on the Members page. The page shows the invitation link one time, and the person opens it to make an account or to join with an existing account.
 - The owner (`users.is_owner`) runs the instance. The CLI-only actions are: create the owner, promote or demote a user, rotate keys, revoke all tokens and delete data.
 - In an organization, a user has the role `owner`, `admin` or `member`. A request for a project checks that the user belongs to the organization of the project. Otherwise it answers 404.
 
-The M1 app and agent streams add the API tokens and their abilities. Check this section after the merge.
+API tokens are Sanctum tokens with abilities (`App\Support\TokenAbilities`): `issues:read`, `issues:write`, `projects:read`, `projects:write` and `releases:read`. The `instance_admin` ability is only for the admin MCP route, and its token expires in 7 days or less.
 
 ---
 

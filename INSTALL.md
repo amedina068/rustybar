@@ -98,8 +98,9 @@ Read these fields from `data`:
 | `login_url` | A one-time login link for the human. It works for 15 minutes. |
 | `app_url` | The URL of the dashboard. |
 | `project.dsn` | The Sentry DSN of the first project. |
-| `project.rollbar_endpoint` | The Rollbar item URL of the instance. |
-| `project.rollbar_access_token` | The Rollbar access token of the first project, with the `post_server_item` scope. |
+| `project.rollbar.endpoint` | The Rollbar endpoint for rollbar-php, rollbar-laravel and pyrollbar: `<app_url>/api/1/`. |
+| `project.rollbar.item_url` | The Rollbar endpoint for rollbar.js: `<app_url>/api/1/item/`. |
+| `project.rollbar.access_token` | The Rollbar access token of the first project, with the `post_server_item` scope. |
 | `token.value` | The API token for the MCP server and the REST API. |
 | `connect.env` | The `export RUSTYBAR_TOKEN=...` line. It is the only line that holds the token. |
 | `connect.claude` | The `claude mcp add` command. It reads the token from `RUSTYBAR_TOKEN`. |
@@ -122,7 +123,7 @@ docker exec rustybar php artisan rustybar:doctor --json --no-interaction
 3. If a check still has `fail`, tell the human its `message` and its `fix`.
 4. Tell the human about each `warn`. A `warn` does not stop the install.
 
-On a new instance, the mail check is `warn`, because the alert emails go to the log. This is correct. The human can set the `MAIL_*` variables later.
+On a new instance, the `mail` check is `warn`, because the alert emails go to the log. This is correct. The human can set the `MAIL_*` variables later. In the first minute after the start, `queue_heartbeat` and `scheduler_heartbeat` can also be `warn`. Run the doctor again after one minute.
 
 For a short summary of the instance, run `rustybar:status --json --no-interaction`.
 
@@ -183,8 +184,8 @@ Give the human these items:
 
 - The app URL: `https://<domain>`, or `http://localhost:8080`.
 - The `login_url` from step 4. It works one time, for 15 minutes.
-- The DSN, the Rollbar endpoint and the Rollbar token of the first project.
-- The next step: "Log in. The first-run page shows the SDK snippets for your app."
+- The DSN, the Rollbar endpoints and the Rollbar token of the first project.
+- The next step: "Log in. The first-run page shows the SDK snippets for your app. To add people, open Members and copy an invitation link."
 - The `connect.env` and `connect.claude` lines, if the human runs the agent on another computer.
 - The results of step 5 that are not `ok`.
 - This warning: "Back up the `rustybar` volume. It holds the database and `APP_KEY`."
@@ -200,4 +201,6 @@ Give the human these items:
 | The SDK gets `403` | The DSN or the token is not correct, or the key is not active. Copy the values from the first-run page again. |
 | The ingest does not answer | Run `docker exec rustybar curl -fsS http://127.0.0.1:8080/ingest/healthz`. Then run `rustybar:doctor --json`. |
 | The setup URL is lost | Run `docker exec rustybar php artisan rustybar:setup-url --json`. |
+| A user cannot log in | Run `docker exec rustybar php artisan rustybar:user:password <email> --json`. Give the one-time link in `data` to the user. |
+| A user lost the two-factor device | Add `--reset-two-factor` to the command above. |
 | `users_without_owner`, exit code `3` | Run `rustybar:user:list --json`. Ask the human which user becomes the owner. |

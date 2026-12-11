@@ -34,12 +34,18 @@ export type ProjectConnection = {
     name: string;
     slug: string;
     dsn: string | null;
-    rollbar_endpoint: string;
-    rollbar_access_token: string | null;
+    rollbar: {
+        // For rollbar-php, rollbar-laravel and pyrollbar: <app url>/api/1/
+        endpoint: string;
+        // For rollbar.js: <app url>/api/1/item/
+        item_url: string;
+        access_token: string | null;
+    };
 };
 
 export type FirstEvent = {
     issue_id: number;
+    issue_url: string;
     title: string | null;
     // UTC, for example "2026-12-11 10:00:00".
     received_at: string;

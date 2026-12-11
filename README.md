@@ -13,6 +13,14 @@ docker logs -f rustybar
 
 You need no `.env` file, no keys and no database server. The setup page creates the owner account, the organization and the first project. Then the app shows the DSN of the project, the SDK snippets and a test command.
 
+| The issues of a project | An issue with its stack trace |
+|---|---|
+| ![The issue list with the level, the count of events and users, and a 24-hour chart for each issue](.github/screenshots/issues.webp) | ![An issue page with the Laravel queue context and the stack trace with source context](.github/screenshots/issue.webp) |
+| **The first-run page** | **The client keys** |
+| ![The first-run page with the DSN, the Rollbar token, the endpoints and the SDK snippets](.github/screenshots/first-event.webp) | ![The Sentry DSN and the Rollbar tokens of a project](.github/screenshots/keys.webp) |
+
+The screenshots show the demo data of `php artisan rustybar:demo`.
+
 ## What rustybar is
 
 - **Sentry and Rollbar ingest in one server.** The official Sentry SDKs send to the Sentry routes (`/api/<project id>/envelope/` and `/store/`). The official Rollbar SDKs send to `/api/1/item/`. rustybar has no SDKs of its own.
@@ -33,7 +41,7 @@ You need no `.env` file, no keys and no database server. The setup page creates 
 - **PII scrubbing.** Before rustybar stores an event, it removes passwords, tokens, cookies, `Authorization` headers and card numbers. Each project can add its own rules.
 - **Rate limits.** Each project and each key can have a limit of events each minute. Over the limit, the ingest answers `429` with `Retry-After`. The SDKs then wait.
 - **Retention.** rustybar removes old events after the retention period of the project (90 days by default). The issues and their counters stay.
-- **Teams.** Organizations, teams, the owner, admin and member roles, and API tokens. There is no public sign-up. New users join by invitation.
+- **Teams.** Organizations, teams, the owner, admin and member roles, and API tokens. There is no public sign-up. New users join by invitation (see "Add users").
 - **Agent-first.** Each `rustybar:` command accepts `--json`. An MCP server lets Claude Code, Codex or Cursor read an issue and its stack trace, and resolve the issue.
 
 ### Planned
@@ -48,7 +56,7 @@ rustybar accepts the other Sentry item types (transactions, sessions, replays, p
 
 ## Send your first error
 
-After the setup, the app opens the first-run page of your project. That page shows the same snippets with the real DSN and token, and a **Copy** button for each one. It shows "First event received" when the first event arrives.
+After the setup, the app opens the first-run page of your project. A new project opens the same page. The page shows the same snippets with the real DSN and token, and a **Copy** button for each one. When the first event arrives, the page shows "First event received" and a link to the issue.
 
 <!-- sdk-snippets:start -->
 <!-- resources/data/sdk-snippets.json makes this block. To change it, edit the file and run: php scripts/sync-readme-snippets.php -->
@@ -379,7 +387,7 @@ rustybar accepts the Rollbar item API (`POST /api/1/item/` with `X-Rollbar-Acces
    - `rollbar.js` in the browser and in Node: `endpoint` is `https://<your rustybar host>/api/1/item/`.
 4. Deploy the app. Then send an error and open the project in rustybar.
 
-The token of a rustybar project has the `post_server_item` scope. In a browser, use a token with the `post_client_item` scope, because each visitor can read it.
+The default token of a rustybar project has the `post_server_item` scope. In a browser, use a token with the `post_client_item` scope, because each visitor can read it. Make one on the **Keys** page of the project.
 
 rustybar drops a repeated item `uuid`, like Rollbar. rustybar does not import your old Rollbar items.
 
@@ -416,10 +424,24 @@ docker run -d --name rustybar --restart unless-stopped \
 HTTPS is automatic. Caddy gets the certificate on the first request. `APP_DOMAIN` is the only required variable. The app derives the URL and the cookie settings from it. The DSN of each project uses the same host.
 
 - To put the app behind your own proxy, set `CADDY_ENABLED=false` and send the traffic to port 8080. The proxy must send the ingest routes (`/api/<id>/envelope/`, `/api/<id>/store/` and `/api/1/item/`) to the same port.
-- To send the alert emails and the invitations, set the `MAIL_*` variables. Without them, the emails go to the log.
+- To send the alert emails, set the `MAIL_*` variables. Without them, the emails go to the log.
 - To run the ingest in a separate container, set `RUSTYBAR_INGEST=false` in the app container. To run the queue worker in a separate container, set `RUSTYBAR_QUEUE_WORKER=false`.
 
 A version tag (`v0.1.0` and later) publishes the image for `linux/amd64` and `linux/arm64`. Before the first tag, build the image from a clone: `docker build -t ghcr.io/amedina068/rustybar .`
+
+## Add users
+
+rustybar has no public sign-up. The setup page creates the owner. After that, `/register` answers 404, and other people join by invitation:
+
+1. As an owner or an admin, open **Members**.
+2. Enter the email of the person and select the role: member or admin.
+3. Copy the invitation link. rustybar shows the link one time and does not send it by email.
+4. Send the link to the person. The link works for 7 days.
+5. The person opens the link, sets a name and a password, and joins the organization. A person who has an account logs in and joins with one click.
+
+A new invitation for the same email replaces the open one. On the Members page, you can remove an open invitation, change a role or remove a member.
+
+The `invite-user` tool of the instance-admin MCP server makes the same invitation. It returns the link, and it can also send the link through the mailer of the app.
 
 ## Install with an AI agent
 
@@ -510,7 +532,10 @@ Each command accepts `--json` for scripts and agents. With `--json`, stdout hold
 | `rustybar:token:create` | Makes an API token. `rustybar:token:list` and `rustybar:token:revoke` manage the tokens. |
 | `rustybar:setup-url` | Shows the setup URL again. |
 | `rustybar:user:list` | Lists the users. |
-| `rustybar:user:password` | Sets a new password for a user. |
+| `rustybar:user:password` | Makes a one-time link that sets a new password for a user, with no email. `--reset-two-factor` also turns off two-factor authentication. |
+| `rustybar:project:create` | Creates a project and prints its DSN and Rollbar token. `rustybar:project:list` and `rustybar:project:keys` show the projects and their keys. |
+| `rustybar:prune` | Removes the events that are older than the retention of each project. The scheduler runs it. |
+| `rustybar:demo` | Adds a demo organization with 2 projects and about 30 issues, with `example.com` data. |
 | `rustybar:mcp:connect` | Prints the line that connects an AI agent. |
 
 Run a command in the container: `docker exec rustybar php artisan rustybar:doctor`.

@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Projects;
 
+use App\Http\Controllers\Concerns\AuthorizesProjects;
 use App\Http\Controllers\Controller;
 use App\Models\Project;
 use App\Models\ProjectKey;
@@ -18,21 +19,17 @@ use Inertia\Response;
  */
 class FirstEventController extends Controller
 {
+    use AuthorizesProjects;
+
     public function __invoke(Request $request, Project $project): Response
     {
-        // A project of another organization answers 404, so the page does
-        // not show that the project exists.
-        abort_unless(
-            $request->user()?->organizations()->whereKey($project->organization_id)->exists(),
-            404,
-        );
+        $this->ensureCanView($request, $project);
 
         return Inertia::render('projects/FirstEvent', [
             'project' => fn (): array => ['id' => $project->id, 'name' => $project->name],
             'connection' => fn (): array => $project->connectionDetails(),
             'snippets' => fn (): array => SdkSnippets::render($this->snippetValues($project)),
             'firstEvent' => fn (): ?array => $this->firstEvent($project),
-            'dashboardUrl' => fn (): string => route('dashboard'),
         ]);
     }
 
@@ -44,7 +41,7 @@ class FirstEventController extends Controller
         $connection = $project->connectionDetails();
         $dsn = (string) $connection['dsn'];
         $appUrl = rtrim((string) config('app.url'), '/');
-        $serverToken = $connection['rollbar_access_token'] ?? '<post_server_item token>';
+        $serverToken = $connection['rollbar']['access_token'] ?? '<post_server_item token>';
 
         $clientToken = $project->keys()
             ->where('kind', ProjectKey::KIND_ROLLBAR)
@@ -59,8 +56,8 @@ class FirstEventController extends Controller
             'ENVELOPE_URL' => "{$appUrl}/api/{$project->id}/envelope/",
             'ROLLBAR_TOKEN' => $serverToken,
             'ROLLBAR_CLIENT_TOKEN' => is_string($clientToken) ? $clientToken : $serverToken,
-            'ROLLBAR_API' => "{$appUrl}/api/1/",
-            'ROLLBAR_ITEM_URL' => $connection['rollbar_endpoint'],
+            'ROLLBAR_ENDPOINT' => $connection['rollbar']['endpoint'],
+            'ROLLBAR_ITEM_URL' => $connection['rollbar']['item_url'],
         ];
     }
 
@@ -68,7 +65,7 @@ class FirstEventController extends Controller
      * The oldest event of the project, or null. The query uses the
      * (project_id, received_at) index of the events table.
      *
-     * @return array{issue_id: int, title: string|null, received_at: string}|null
+     * @return array{issue_id: int, issue_url: string, title: string|null, received_at: string}|null
      */
     private function firstEvent(Project $project): ?array
     {
@@ -86,6 +83,7 @@ class FirstEventController extends Controller
 
         return [
             'issue_id' => (int) $event->issue_id,
+            'issue_url' => route('projects.issues.show', [$project, (int) $event->issue_id]),
             'title' => is_string($title) ? $title : null,
             'received_at' => (string) $event->received_at,
         ];

@@ -7,7 +7,6 @@ import CodeBlock from '@/components/setup/CodeBlock.vue';
 import SdkSnippetTabs from '@/components/setup/SdkSnippetTabs.vue';
 import SecretField from '@/components/setup/SecretField.vue';
 import { Button } from '@/components/ui/button';
-import { dashboard } from '@/routes';
 import type {
     FirstEvent,
     ProjectConnection,
@@ -15,21 +14,11 @@ import type {
     TestEvent,
 } from '@/types/sdk-snippets';
 
-defineOptions({
-    layout: {
-        breadcrumbs: [
-            { title: 'Dashboard', href: dashboard() },
-            { title: 'Send the first event', href: '#' },
-        ],
-    },
-});
-
 const props = defineProps<{
     project: { id: number; name: string };
     connection: ProjectConnection;
     snippets: { groups: SdkGroup[]; test_event: TestEvent };
     firstEvent: FirstEvent | null;
-    dashboardUrl: string;
 }>();
 
 const POLL_SECONDS = 3;
@@ -98,7 +87,9 @@ const receivedAt = computed(() => {
                 </p>
             </div>
             <Button as-child>
-                <Link :href="dashboardUrl">Open the dashboard</Link>
+                <Link :href="firstEvent.issue_url" data-test="open-issue"
+                    >Open the issue</Link
+                >
             </Button>
         </section>
 
@@ -139,16 +130,22 @@ const receivedAt = computed(() => {
                 :value="connection.dsn"
                 missing="This project has no active Sentry key."
             />
+            <SecretField
+                label="Rollbar access token"
+                hint="post_server_item"
+                :value="connection.rollbar.access_token"
+                missing="This project has no active Rollbar server token."
+            />
             <div class="grid gap-4 md:grid-cols-2">
                 <SecretField
-                    label="Rollbar access token"
-                    hint="post_server_item"
-                    :value="connection.rollbar_access_token"
-                    missing="This project has no active Rollbar server token."
+                    label="Rollbar endpoint"
+                    hint="rollbar-php, pyrollbar"
+                    :value="connection.rollbar.endpoint"
                 />
                 <SecretField
-                    label="Rollbar endpoint"
-                    :value="connection.rollbar_endpoint"
+                    label="Rollbar item URL"
+                    hint="rollbar.js"
+                    :value="connection.rollbar.item_url"
                 />
             </div>
         </section>

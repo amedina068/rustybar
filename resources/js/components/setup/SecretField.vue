@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import CopyButton from '@/components/setup/CopyButton.vue';
+import CopyButton from '@/components/common/CopyButton.vue';
 
 defineProps<{
     label: string;

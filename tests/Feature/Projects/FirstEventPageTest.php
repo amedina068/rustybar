@@ -84,11 +84,15 @@ class FirstEventPageTest extends TestCase
                 ->component('projects/FirstEvent')
                 ->where('project.name', 'Backend')
                 ->where('connection.dsn', $dsn)
-                ->where('connection.rollbar_access_token', $rollbar->public_key)
-                ->where('connection.rollbar_endpoint', 'http://localhost:8080/api/1/item/')
+                ->where('connection.rollbar.access_token', $rollbar->public_key)
+                ->where('connection.rollbar.endpoint', 'http://localhost:8080/api/1/')
+                ->where('connection.rollbar.item_url', 'http://localhost:8080/api/1/item/')
                 ->has('snippets.groups', 2)
                 ->where('snippets.groups.0.snippets.0.steps.1.code', "SENTRY_LARAVEL_DSN={$dsn}")
                 ->where('snippets.groups.1.snippets.0.steps.1.code', "ROLLBAR_TOKEN={$rollbar->public_key}")
+                ->where('snippets.groups.1.snippets.0.steps.2.code', fn (string $code) => str_contains($code, "'endpoint' => 'http://localhost:8080/api/1/',"))
+                ->where('snippets.groups.1.snippets.3.steps.1.code', fn (string $code) => str_contains($code, "endpoint: 'http://localhost:8080/api/1/item/',"))
+                ->where('snippets.groups.1.snippets.4.steps.1.code', fn (string $code) => str_contains($code, "endpoint='http://localhost:8080/api/1/',"))
                 ->where('snippets.test_event.code', fn (string $code) => str_contains($code, "'http://localhost:8080/api/{$this->project->id}/envelope/'")
                     && str_contains($code, "sentry_key={$sentry->public_key},"))
                 ->where('firstEvent', null));
@@ -118,6 +122,7 @@ class FirstEventPageTest extends TestCase
             ->get($this->url())
             ->assertInertia(fn (Assert $page) => $page
                 ->where('firstEvent.issue_id', $issueId)
+                ->where('firstEvent.issue_url', route('projects.issues.show', [$this->project, $issueId]))
                 ->where('firstEvent.title', 'RuntimeException: rustybar test event')
                 ->has('firstEvent.received_at'));
     }
@@ -168,6 +173,6 @@ class FirstEventPageTest extends TestCase
         $this->actingAs($this->owner)
             ->get($this->url($project))
             ->assertOk()
-            ->assertInertia(fn (Assert $page) => $page->where('connection.rollbar_access_token', null));
+            ->assertInertia(fn (Assert $page) => $page->where('connection.rollbar.access_token', null));
     }
 }

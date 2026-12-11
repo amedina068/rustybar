@@ -2,23 +2,23 @@
     "about": "The SDK setup snippets. The first-run page of a project and the README show the same text. After a change, run: php scripts/sync-readme-snippets.php",
     "placeholders": {
         "DSN": {
-            "description": "The Sentry DSN of the project.",
+            "description": "dsn of Project::connectionDetails().",
             "readme": "https://<key>@rustybar.example.com/<project id>"
         },
         "ROLLBAR_TOKEN": {
-            "description": "The Rollbar access token of the project with the post_server_item scope.",
+            "description": "rollbar.access_token of Project::connectionDetails(), with the post_server_item scope.",
             "readme": "<post_server_item token>"
         },
         "ROLLBAR_CLIENT_TOKEN": {
             "description": "A Rollbar access token with the post_client_item scope. The server token is the fallback.",
             "readme": "<post_client_item token>"
         },
-        "ROLLBAR_API": {
-            "description": "The Rollbar API base URL. rollbar-php and pyrollbar add item/ to it.",
+        "ROLLBAR_ENDPOINT": {
+            "description": "rollbar.endpoint of Project::connectionDetails(). rollbar-php, rollbar-laravel and pyrollbar add item/ to it.",
             "readme": "https://rustybar.example.com/api/1/"
         },
         "ROLLBAR_ITEM_URL": {
-            "description": "The Rollbar item URL. rollbar.js uses the full URL.",
+            "description": "rollbar.item_url of Project::connectionDetails(). rollbar.js uses the full URL.",
             "readme": "https://rustybar.example.com/api/1/item/"
         },
         "ENVELOPE_URL": {
@@ -190,7 +190,7 @@
                         {
                             "title": "Add the endpoint to the rollbar channel in config/logging.php.",
                             "language": "php",
-                            "code": "'rollbar' => [\n    'driver' => 'monolog',\n    'handler' => \\Rollbar\\Laravel\\MonologHandler::class,\n    'access_token' => env('ROLLBAR_TOKEN'),\n    'endpoint' => '{{ROLLBAR_API}}',\n    'level' => 'debug',\n],"
+                            "code": "'rollbar' => [\n    'driver' => 'monolog',\n    'handler' => \\Rollbar\\Laravel\\MonologHandler::class,\n    'access_token' => env('ROLLBAR_TOKEN'),\n    'endpoint' => '{{ROLLBAR_ENDPOINT}}',\n    'level' => 'debug',\n],"
                         }
                     ]
                 },
@@ -207,7 +207,7 @@
                         {
                             "title": "Start the SDK as early as possible in your app.",
                             "language": "php",
-                            "code": "\\Rollbar\\Rollbar::init([\n    'access_token' => '{{ROLLBAR_TOKEN}}',\n    'endpoint' => '{{ROLLBAR_API}}',\n    'environment' => 'production',\n]);"
+                            "code": "\\Rollbar\\Rollbar::init([\n    'access_token' => '{{ROLLBAR_TOKEN}}',\n    'endpoint' => '{{ROLLBAR_ENDPOINT}}',\n    'environment' => 'production',\n]);"
                         }
                     ]
                 },
@@ -259,7 +259,7 @@
                         {
                             "title": "Start the SDK when your app starts.",
                             "language": "python",
-                            "code": "import rollbar\n\nrollbar.init(\n    '{{ROLLBAR_TOKEN}}',\n    environment='production',\n    endpoint='{{ROLLBAR_API}}',\n)"
+                            "code": "import rollbar\n\nrollbar.init(\n    '{{ROLLBAR_TOKEN}}',\n    environment='production',\n    endpoint='{{ROLLBAR_ENDPOINT}}',\n)"
                         }
                     ]
                 }

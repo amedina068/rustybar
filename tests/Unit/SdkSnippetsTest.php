@@ -39,7 +39,7 @@ class SdkSnippetsTest extends TestCase
             'DSN' => 'http://abc@localhost:8080/7',
             'ROLLBAR_TOKEN' => 'server-token',
             'ROLLBAR_CLIENT_TOKEN' => 'client-token',
-            'ROLLBAR_API' => 'http://localhost:8080/api/1/',
+            'ROLLBAR_ENDPOINT' => 'http://localhost:8080/api/1/',
             'ROLLBAR_ITEM_URL' => 'http://localhost:8080/api/1/item/',
             'ENVELOPE_URL' => 'http://localhost:8080/api/7/envelope/',
             'SENTRY_KEY' => 'abc',
