@@ -14,6 +14,9 @@ class AuthenticationTest extends TestCase
 
     public function test_login_screen_can_be_rendered()
     {
+        // A new instance sends /login to the setup page.
+        User::factory()->create();
+
         $response = $this->get(route('login'));
 
         $response->assertOk();
