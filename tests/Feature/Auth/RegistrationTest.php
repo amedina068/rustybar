@@ -4,41 +4,56 @@ namespace Tests\Feature\Auth;
 
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Laravel\Fortify\Features;
+use Inertia\Testing\AssertableInertia as Assert;
 use Tests\TestCase;
 
+/**
+ * rustybar has no public sign-up. The setup page creates the owner. After
+ * that, new users join by invitation only.
+ */
 class RegistrationTest extends TestCase
 {
     use RefreshDatabase;
 
-    protected function setUp(): void
+    public function test_the_register_page_answers_404_after_the_owner_exists(): void
     {
-        parent::setUp();
-
-        $this->skipUnlessFortifyHas(Features::registration());
-
-        // A new instance sends /register to the setup page. Registration
-        // opens after the owner exists.
         User::factory()->create();
+
+        $this->get('/register')->assertNotFound();
     }
 
-    public function test_registration_screen_can_be_rendered()
+    public function test_a_post_to_register_creates_no_user(): void
     {
-        $response = $this->get(route('register'));
+        User::factory()->create();
 
-        $response->assertOk();
+        $this->post('/register', [
+            'name' => 'Stranger',
+            'email' => 'stranger@example.com',
+            'password' => 'a-long-secret-password',
+            'password_confirmation' => 'a-long-secret-password',
+        ])->assertNotFound();
+
+        $this->assertGuest();
+        $this->assertSame(1, User::query()->count());
     }
 
-    public function test_new_users_can_register()
+    public function test_the_register_page_goes_to_setup_while_no_user_exists(): void
     {
-        $response = $this->post(route('register.store'), [
-            'name' => 'Test User',
-            'email' => 'test@example.com',
-            'password' => 'password',
-            'password_confirmation' => 'password',
-        ]);
+        $this->get('/register')->assertRedirect('/setup');
+        $this->post('/register')->assertRedirect('/setup');
+    }
 
-        $this->assertAuthenticated();
-        $response->assertRedirect(route('dashboard', absolute: false));
+    public function test_the_login_page_has_no_sign_up_link(): void
+    {
+        User::factory()->create();
+
+        $this->get('/login')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('auth/Login')
+                ->missing('canRegister'));
+
+        $this->assertFileDoesNotExist(resource_path('js/pages/auth/Register.vue'));
+        $this->assertStringNotContainsString('Sign up', (string) file_get_contents(resource_path('js/pages/auth/Login.vue')));
     }
 }

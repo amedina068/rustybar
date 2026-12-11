@@ -12,6 +12,7 @@ use App\Http\Controllers\Projects\ProjectKeyController;
 use App\Http\Controllers\Projects\ProjectSettingsController;
 use App\Http\Controllers\Projects\ReleaseController;
 use App\Http\Controllers\SetupController;
+use App\Support\InstanceSetup;
 use Illuminate\Support\Facades\Route;
 
 // The record ids in the dashboard URLs are numbers. Postgres refuses a text
@@ -31,6 +32,12 @@ Route::get('/', function () {
 Route::middleware(['guest', 'throttle:10,1'])->group(function () {
     Route::get('setup', [SetupController::class, 'show'])->name('setup.show');
     Route::post('setup', [SetupController::class, 'store'])->name('setup.store');
+
+    // No public sign-up. A new instance sends /register to the setup page.
+    // After that, the route answers 404, and new users join by invitation.
+    Route::match(['get', 'post'], 'register', fn () => InstanceSetup::isNeeded()
+        ? redirect('/setup')
+        : abort(404));
 });
 
 // The one-time login link that `rustybar:install` returns.
