@@ -1,0 +1,94 @@
+# Self-host rustybar with Docker Compose, built from this folder.
+#
+# SQLite (the default). It needs no .env:
+#   docker compose up -d --build
+#   docker compose logs -f web
+# The last log line is the URL to open. Open it and create the owner account.
+# To show the setup URL again, run:
+#   docker compose exec web php artisan rustybar:setup-url
+#
+# Postgres 17 (the "postgres" profile):
+# 1. Copy .env.example to .env.
+# 2. In .env, remove the "#" from the lines of the "Postgres" block. Set
+#    DB_PASSWORD. The block sets COMPOSE_PROFILES=postgres, so compose also
+#    starts the postgres service.
+# 3. Run: docker compose up -d --build
+#
+# The web container runs NGINX, PHP-FPM, the Rust ingest, the queue worker
+# and the scheduler. It listens on HTTP port APP_PORT (8080 by default) of
+# 127.0.0.1. Put a reverse proxy with TLS on the host in front of it.
+#
+# docker-compose.image.yml is the same stack with the published image. When
+# you change one file, change the other file too.
+
+x-app: &app
+  build:
+    context: .
+    target: app
+  image: ${RUSTYBAR_IMAGE:-rustybar:local}
+  restart: unless-stopped
+  # .env is optional. With no .env, the app uses SQLite in the data volume.
+  env_file:
+    - path: ${RUSTYBAR_ENV_FILE:-.env}
+      required: false
+  environment: &app-environment
+    # The host name of the postgres service. It has an effect only when .env
+    # sets DB_CONNECTION=pgsql.
+    DB_HOST: postgres
+    DB_PORT: 5432
+    # With SQLite, the database file is in the data volume.
+    DB_DATABASE: ${DB_DATABASE:-/data/database.sqlite}
+    LOG_CHANNEL: stderr
+    INERTIA_SSR_ENABLED: "false"
+    # Caddy in the image gives automatic HTTPS on the ports 80 and 443. This
+    # stack expects a reverse proxy on the host, so Caddy is off by default.
+    CADDY_ENABLED: ${CADDY_ENABLED:-false}
+  volumes:
+    # The SQLite database, the app key file, the storage folder, the spool
+    # of the ingest and the Caddy certificates.
+    - data:/data
+
+services:
+  web:
+    <<: *app
+    ports:
+      # The app listens on the loopback interface of the host by default. Put a
+      # reverse proxy on the host in front of it. Set APP_BIND=0.0.0.0 only if
+      # the app must take traffic from other hosts with no proxy.
+      - "${APP_BIND:-127.0.0.1}:${APP_PORT:-8080}:8080"
+    stop_grace_period: 60s
+    healthcheck:
+      test: ["CMD", "curl", "--silent", "--fail", "--output", "/dev/null", "http://127.0.0.1:8080/up"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 300s
+      start_interval: 2s
+    # The web container waits for Postgres only when the "postgres" profile is
+    # active. `up` does not wait for the web container itself, so it does not
+    # fail while the migrations run.
+    depends_on:
+      postgres:
+        condition: service_healthy
+        required: false
+
+  postgres:
+    image: postgres:17-alpine
+    profiles: ["postgres"]
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_DATABASE:-rustybar}
+      POSTGRES_USER: ${DB_USERNAME:-rustybar}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-}
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+
+volumes:
+  data:
+  postgres:

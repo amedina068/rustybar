@@ -1,0 +1,16 @@
+#!/command/with-contenv sh
+# The Rust ingest. It answers the Sentry and Rollbar routes that NGINX sends
+# to RUSTYBAR_INGEST_ADDR (127.0.0.1:8081). It reads the same DB_* variables
+# as Laravel.
+#
+# At start, the ingest checks that the migrations are complete. If a check
+# fails, it writes one line to the log and exits, and s6 starts it again.
+#
+# Set RUSTYBAR_INGEST=false when another container runs the ingest. Then also
+# set RUSTYBAR_INGEST_HEALTH_URL to the health URL of that container, or to an
+# empty value.
+if [ "${RUSTYBAR_INGEST:-true}" != "true" ]; then
+    exec /command/s6-pause
+fi
+
+exec /usr/local/bin/rustybar-ingest

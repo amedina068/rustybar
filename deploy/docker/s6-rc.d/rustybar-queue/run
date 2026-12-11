@@ -1,0 +1,30 @@
+#!/command/with-contenv sh
+# The queue worker. QUEUE_CONNECTION selects the worker:
+#   sync, null  no worker, because no job waits in a queue
+#   other       queue:work, for example with the database queue of the image
+#
+# Set RUSTYBAR_QUEUE_WORKER=false when another container runs the worker.
+#
+# The worker writes no line for each job. The exception of a failed job still
+# goes to the log (LOG_CHANNEL=stderr). Set RUSTYBAR_QUEUE_VERBOSE=true to see
+# a line for each job.
+cd /var/www/html || exit 1
+
+if [ "${RUSTYBAR_QUEUE_WORKER:-true}" != "true" ]; then
+    exec /command/s6-pause
+fi
+
+case "${QUEUE_CONNECTION:-sync}" in
+    sync | null)
+        exec /command/s6-pause
+        ;;
+    *)
+        quiet="--quiet"
+        [ "${RUSTYBAR_QUEUE_VERBOSE:-false}" = "true" ] && quiet=""
+        # --timeout must stay below retry_after of the database queue (90 s).
+        # shellcheck disable=SC2086
+        exec php artisan queue:work "${QUEUE_CONNECTION}" $quiet \
+            --queue=default \
+            --sleep=1 --tries=3 --timeout=60 --memory=256 --max-time=3600
+        ;;
+esac
