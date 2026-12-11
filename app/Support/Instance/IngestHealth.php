@@ -80,14 +80,14 @@ class IngestHealth
 
     /**
      * The size of the spool folder. The ingest refuses new events with 429
-     * when the spool is larger than its limit.
+     * when the spool is larger than its limit (RUSTYBAR_SPOOL_MAX_MB).
      *
      * @return array{path: string, exists: bool, writable: bool, bytes: int, files: int, limit_bytes: int, used_ratio: float}
      */
     public function spool(): array
     {
         $path = (string) config('rustybar.ingest.spool_path', '/data/spool');
-        $limit = max(1, (int) config('rustybar.ingest.spool_max_bytes', 1024 ** 3));
+        $limit = max(1, (int) config('rustybar.ingest.spool_max_mb', 512)) * 1024 * 1024;
         $exists = is_dir($path);
         [$bytes, $files] = $exists ? $this->size($path) : [0, 0];
 

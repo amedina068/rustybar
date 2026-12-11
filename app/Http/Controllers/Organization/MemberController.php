@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Organization;
 
+use App\Actions\Organizations\InviteMember;
 use App\Http\Controllers\Controller;
 use App\Models\Organization;
 use App\Models\OrganizationInvitation;
@@ -12,7 +13,6 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
-use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
@@ -65,7 +65,7 @@ class MemberController extends Controller
      * Makes an invitation and shows its link one time. A new invitation for
      * the same email replaces the open one.
      */
-    public function invite(Request $request): RedirectResponse
+    public function invite(Request $request, InviteMember $invite): RedirectResponse
     {
         $organization = CurrentOrganization::orFail($request->user());
         Gate::authorize('manageMembers', $organization);
@@ -75,38 +75,15 @@ class MemberController extends Controller
             'role' => ['required', Rule::in(self::ROLES)],
         ]);
 
-        $email = Str::lower(trim($input['email']));
-
         if ($input['role'] === Organization::ROLE_OWNER) {
             Gate::authorize('manageOwners', $organization);
         }
 
-        if ($organization->users()->where('email', $email)->exists()) {
-            throw ValidationException::withMessages(['email' => 'This person is already a member.']);
-        }
-
-        $token = OrganizationInvitation::newToken();
-
-        DB::transaction(function () use ($organization, $email, $input, $token, $request): void {
-            OrganizationInvitation::query()
-                ->where('organization_id', $organization->id)
-                ->where('email', $email)
-                ->whereNull('accepted_at')
-                ->delete();
-
-            OrganizationInvitation::query()->create([
-                'organization_id' => $organization->id,
-                'email' => $email,
-                'role' => $input['role'],
-                'token_hash' => OrganizationInvitation::hashToken($token),
-                'invited_by_user_id' => $request->user()->id,
-                'expires_at' => now()->addDays(OrganizationInvitation::LIFETIME_DAYS),
-            ]);
-        });
+        $invitation = $invite->handle($organization, $input['email'], $input['role'], $request->user());
 
         Inertia::flash('invitation', [
-            'email' => $email,
-            'url' => route('invitations.show', ['token' => $token]),
+            'email' => $invitation['invitation']->email,
+            'url' => $invitation['url'],
         ]);
 
         return back();

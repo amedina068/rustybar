@@ -187,7 +187,9 @@ class AgentCommandsTest extends TestCase
 
     public function test_every_agent_command_accepts_json_and_no_interaction(): void
     {
-        $commands = collect(Artisan::all())->filter(fn ($command, string $name): bool => str_starts_with($name, 'rustybar:'));
+        // rustybar:openapi is a build tool. It writes docs/api/openapi.yaml for
+        // the repository, and its output is YAML, not the agent envelope.
+        $commands = collect(Artisan::all())->filter(fn ($command, string $name): bool => str_starts_with($name, 'rustybar:') && $name !== 'rustybar:openapi');
 
         $this->assertGreaterThanOrEqual(13, $commands->count());
 

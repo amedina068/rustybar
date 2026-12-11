@@ -22,6 +22,7 @@ use App\Mcp\Servers\InstanceAdminServer;
 use App\Models\Event;
 use App\Models\Issue;
 use App\Models\Organization;
+use App\Models\OrganizationInvitation;
 use App\Models\User;
 use App\Support\TokenAbilities;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -30,7 +31,6 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event as EventBus;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
-use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Str;
 use Laravel\Mcp\Server\Registrar;
 use Laravel\Mcp\Server\Testing\TestResponse;
@@ -177,22 +177,31 @@ class InstanceAdminToolsTest extends TestCase
         $this->assertSame(['owner@example.com', 'other@example.com'], array_column($users, 'email'));
     }
 
-    public function test_invite_user_adds_a_member_and_returns_a_set_password_link(): void
+    public function test_invite_user_makes_an_organization_invitation_and_sends_the_link(): void
     {
-        $data = $this->payload(InstanceAdminServer::tool(InviteUserTool::class, ['email' => 'New@Example.com', 'name' => 'New Person']));
+        $data = $this->payload(InstanceAdminServer::tool(InviteUserTool::class, ['email' => 'New@Example.com']));
 
         $this->assertSame('created', $data['status']);
         $this->assertSame('new@example.com', $data['email']);
         $this->assertSame('acme', $data['organization']['slug']);
         $this->assertSame('member', $data['role']);
-        $this->assertStringStartsWith('http://localhost:8080/reset-password/', $data['set_password_url']);
+        $this->assertStringStartsWith('http://localhost:8080/invitations/', $data['invite_url']);
+        $this->assertNotNull($data['expires_at']);
         $this->assertTrue($data['email_sent']);
         $this->assertCount(1, app('mailer')->getSymfonyTransport()->messages());
 
-        $user = User::query()->where('email', 'new@example.com')->sole();
-        $this->assertFalse($user->is_owner);
-        $this->assertSame('member', $user->organizations()->sole()->pivot->role);
-        $this->assertTrue(Password::broker()->tokenExists($user, basename((string) parse_url($data['set_password_url'], PHP_URL_PATH))));
+        // The same invitation as the members page: no account until the person accepts.
+        $this->assertFalse(User::query()->where('email', 'new@example.com')->exists());
+        $invitation = OrganizationInvitation::findByToken(basename((string) parse_url($data['invite_url'], PHP_URL_PATH)));
+        $this->assertNotNull($invitation);
+        $this->assertSame('member', $invitation->role);
+        $this->assertSame($this->owner->id, $invitation->invited_by_user_id);
+        $this->assertTrue($invitation->isPending());
+
+        $renewed = $this->payload(InstanceAdminServer::tool(InviteUserTool::class, ['email' => 'new@example.com', 'role' => 'admin', 'send_email' => false]));
+        $this->assertSame('renewed', $renewed['status']);
+        $this->assertFalse($renewed['email_sent']);
+        $this->assertSame(1, OrganizationInvitation::query()->where('email', 'new@example.com')->count());
 
         $again = InstanceAdminServer::tool(InviteUserTool::class, ['email' => 'owner@example.com']);
         $this->assertTrue($this->isError($again));

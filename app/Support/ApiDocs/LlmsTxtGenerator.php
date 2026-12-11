@@ -56,7 +56,7 @@ class LlmsTxtGenerator
         if (Route::has('scramble.docs.ui')) {
             $out[] = '## REST API';
             $out[] = '';
-            $out[] = '- [API reference]('.route('scramble.docs.ui').'): the REST API under '.$site.'/api/v1. It takes the same tokens and abilities as the MCP server.';
+            $out[] = '- [API reference]('.$site.route('scramble.docs.ui', absolute: false).'): the REST API under '.$site.'/api/v1. It takes the same tokens and abilities as the MCP server.';
             $out[] = '';
         }
 

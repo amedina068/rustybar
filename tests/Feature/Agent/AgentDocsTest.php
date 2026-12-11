@@ -50,6 +50,7 @@ class AgentDocsTest extends TestCase
         $this->assertStringContainsString(url('/mcp'), $text);
         $this->assertStringContainsString('mcp:start rustybar-admin', $text);
         $this->assertStringContainsString(url('/skill.md'), $text);
+        $this->assertStringContainsString('[API reference]('.url('/docs/api').')', $text);
     }
 
     public function test_skill_md_is_an_agent_skill_with_the_server_workflow(): void

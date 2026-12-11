@@ -2,12 +2,8 @@
 
 namespace Tests\Feature\Mcp;
 
-use App\Actions\Issues\AssignIssue;
-use App\Actions\Issues\CommentOnIssue;
-use App\Actions\Issues\MuteIssue;
-use App\Actions\Issues\ResolveIssue;
-use App\Actions\Issues\UnresolveIssue;
 use App\Enums\IssueStatus;
+use App\Enums\Level;
 use App\Mcp\Servers\RustybarServer;
 use App\Mcp\Tools\AssignIssueTool;
 use App\Mcp\Tools\CommentIssueTool;
@@ -22,18 +18,14 @@ use App\Mcp\Tools\ResolveIssueTool;
 use App\Mcp\Tools\UnresolveIssueTool;
 use App\Models\Event;
 use App\Models\Issue;
-use App\Models\IssueComment;
+use App\Models\IssueActivity;
 use App\Models\Organization;
 use App\Models\Project;
 use App\Models\Release;
 use App\Models\User;
 use App\Support\TokenAbilities;
-use Carbon\CarbonInterface;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Laravel\Mcp\Server\Testing\TestResponse;
-use Mockery;
-use PHPUnit\Framework\Attributes\PreserveGlobalState;
-use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use ReflectionClass;
 use Tests\Concerns\CreatesOwner;
 use Tests\TestCase;
@@ -41,10 +33,10 @@ use Tests\TestCase;
 /**
  * The product MCP server at `/mcp`.
  *
- * The write tools call the shared issue actions of the app stream, and
- * list-issues and get-issue call IssueSearch and IssueDetail. Until the app
- * stream merges, these tests use Mockery doubles of those classes. The static
- * classes need alias doubles, so those tests run in a separate process.
+ * The write tools call the shared issue actions (App\Actions\Issues), and
+ * list-issues, get-issue and get-event call App\Queries\IssueSearch and
+ * App\Support\IssueDetail. These tests run the real classes, so the MCP
+ * tools change an issue the same way as the dashboard and the REST API.
  */
 class ProductToolsTest extends TestCase
 {
@@ -109,6 +101,15 @@ class ProductToolsTest extends TestCase
         return $this->owner->withAccessToken($token);
     }
 
+    /**
+     * @param  array<string, mixed>  $arguments
+     * @return array<string, mixed>
+     */
+    private function toolData(string $tool, array $arguments = []): array
+    {
+        return $this->payload(RustybarServer::actingAs($this->actingWith())->tool($tool, $arguments));
+    }
+
     public function test_the_tool_list_abilities_and_annotations_are_the_contract(): void
     {
         $tools = (new ReflectionClass(RustybarServer::class))->getProperty('tools')->getDefaultValue();
@@ -151,6 +152,7 @@ class ProductToolsTest extends TestCase
 
         $response = RustybarServer::actingAs($user)->tool(ResolveIssueTool::class, ['issue_id' => $this->issue->id]);
         $this->assertTrue($this->isError($response));
+        $this->assertSame(IssueStatus::Unresolved, $this->issue->fresh()->status);
     }
 
     public function test_list_projects_returns_only_the_projects_of_the_organizations_of_the_user(): void
@@ -158,7 +160,7 @@ class ProductToolsTest extends TestCase
         $other = Organization::query()->create(['name' => 'Other', 'slug' => 'other']);
         Project::factory()->create(['organization_id' => $other->id, 'name' => 'Hidden']);
 
-        $data = $this->payload(RustybarServer::actingAs($this->actingWith())->tool(ListProjectsTool::class));
+        $data = $this->toolData(ListProjectsTool::class);
 
         $this->assertSame(['Shop'], array_column($data['projects'], 'name'));
         $this->assertSame('shop', $data['projects'][0]['slug']);
@@ -167,27 +169,33 @@ class ProductToolsTest extends TestCase
         $this->assertSame('http://localhost:8080/api/1/item/', $data['projects'][0]['rollbar']['item_url']);
     }
 
-    #[RunInSeparateProcess]
-    #[PreserveGlobalState(false)]
-    public function test_list_issues_passes_the_filters_to_issue_search(): void
+    public function test_list_issues_uses_the_filters_of_issue_search(): void
     {
-        $search = Mockery::mock('alias:App\Queries\IssueSearch');
-        $search->shouldReceive('make')
-            ->once()
-            ->with(Mockery::on(fn (Project $project) => $project->is($this->project)), ['status' => 'unresolved', 'level' => 'error', 'query' => 'Invoice', 'sort' => 'last_seen'])
-            ->andReturn(Issue::query()->where('project_id', $this->project->id));
+        Issue::factory()->create(['project_id' => $this->project->id, 'title' => 'RuntimeException: Invoice 7 has no customer.', 'level' => Level::Warning]);
+        Issue::factory()->resolved()->create(['project_id' => $this->project->id, 'title' => 'RuntimeException: Invoice 8 failed.']);
+        Issue::factory()->create(['project_id' => $this->project->id, 'title' => 'TypeError: cart is null', 'culprit' => 'App\\Http\\Controllers\\CartController::show']);
 
-        $data = $this->payload(RustybarServer::actingAs($this->actingWith())->tool(ListIssuesTool::class, [
-            'project' => 'shop',
-            'status' => 'unresolved',
-            'level' => 'error',
-            'query' => 'Invoice',
-            'sort' => 'last_seen',
-        ]));
+        $data = $this->toolData(ListIssuesTool::class, ['project' => 'shop', 'status' => 'unresolved', 'level' => 'error', 'query' => 'invoice', 'sort' => 'last_seen']);
 
         $this->assertSame([$this->issue->id], array_column($data['issues'], 'id'));
         $this->assertSame($this->issue->title, $data['issues'][0]['title']);
         $this->assertFalse($data['has_more']);
+
+        $resolved = $this->toolData(ListIssuesTool::class, ['project' => 'shop', 'status' => 'resolved']);
+        $this->assertSame(['RuntimeException: Invoice 8 failed.'], array_column($resolved['issues'], 'title'));
+
+        $page = $this->toolData(ListIssuesTool::class, ['project' => 'shop', 'limit' => 2]);
+        $this->assertCount(2, $page['issues']);
+        $this->assertTrue($page['has_more']);
+        $this->assertSame(2, $page['next_offset']);
+    }
+
+    public function test_list_issues_returns_an_error_for_a_bad_filter(): void
+    {
+        $response = RustybarServer::actingAs($this->actingWith())->tool(ListIssuesTool::class, ['project' => 'shop', 'sort' => 'random']);
+
+        $this->assertTrue($this->isError($response));
+        $response->assertSee('invalid_arguments');
     }
 
     public function test_list_issues_refuses_a_project_of_another_organization(): void
@@ -200,45 +208,47 @@ class ProductToolsTest extends TestCase
         $response->assertSee('project_not_found');
     }
 
-    #[RunInSeparateProcess]
-    #[PreserveGlobalState(false)]
     public function test_get_issue_returns_the_issue_detail_and_the_in_app_code_locations_first(): void
     {
         $event = Event::factory()->fixture('php-laravel-queue-job')->create(['issue_id' => $this->issue->id, 'project_id' => $this->project->id]);
 
-        $detail = Mockery::mock('alias:App\Support\IssueDetail');
-        $detail->shouldReceive('for')
-            ->once()
-            ->with(Mockery::on(fn (Issue $issue) => $issue->is($this->issue)), Mockery::on(fn (?Event $given) => $given?->is($event)))
-            ->andReturn(['issue' => ['id' => $this->issue->id], 'frames' => [], 'breadcrumbs' => [], 'tags' => [], 'laravel' => ['job' => 'App\\Jobs\\SendInvoiceEmail']]);
+        $data = $this->toolData(GetIssueTool::class, ['issue_id' => $this->issue->id]);
 
-        $data = $this->payload(RustybarServer::actingAs($this->actingWith())->tool(GetIssueTool::class, ['issue_id' => $this->issue->id]));
-
-        $this->assertSame(['code_locations', 'issue', 'frames', 'breadcrumbs', 'tags', 'laravel'], array_slice(array_keys($data), 0, 6));
+        $this->assertSame('code_locations', array_key_first($data));
         $this->assertSame(
             [['filename' => '/app/Services/InvoiceMailer.php', 'lineno' => 27, 'function' => 'App\\Services\\InvoiceMailer::send'],
                 ['filename' => '/app/Jobs/SendInvoiceEmail.php', 'lineno' => 38, 'function' => 'App\\Jobs\\SendInvoiceEmail::handle']],
             array_map(fn (array $frame): array => array_intersect_key($frame, array_flip(['filename', 'lineno', 'function'])), $data['code_locations']),
         );
-        $this->assertSame('App\\Jobs\\SendInvoiceEmail', $data['laravel']['job']);
+
+        // The rest is IssueDetail::for(), the same data as the issue page.
+        $this->assertSame($this->issue->id, $data['issue']['id']);
+        $this->assertSame($event->event_id, $data['event']['event_id']);
+        $this->assertNotEmpty($data['exceptions']);
+        $this->assertNotEmpty($data['frames']);
+        $this->assertNotEmpty($data['breadcrumbs']);
+        $this->assertArrayHasKey('tags', $data);
+        $this->assertArrayHasKey('laravel', $data);
     }
 
-    #[RunInSeparateProcess]
-    #[PreserveGlobalState(false)]
+    public function test_get_issue_with_no_event_returns_the_issue(): void
+    {
+        $data = $this->toolData(GetIssueTool::class, ['issue_id' => $this->issue->id]);
+
+        $this->assertSame([], $data['code_locations']);
+        $this->assertSame($this->issue->id, $data['issue']['id']);
+        $this->assertNull($data['event']);
+    }
+
     public function test_get_event_returns_the_issue_detail_of_that_event(): void
     {
         $older = Event::factory()->fixture('php-laravel-queue-job')->create(['issue_id' => $this->issue->id, 'project_id' => $this->project->id]);
         Event::factory()->create(['issue_id' => $this->issue->id, 'project_id' => $this->project->id]);
 
-        $detail = Mockery::mock('alias:App\Support\IssueDetail');
-        $detail->shouldReceive('for')
-            ->once()
-            ->with(Mockery::on(fn (Issue $issue) => $issue->is($this->issue)), Mockery::on(fn (Event $given) => $given->is($older)))
-            ->andReturn(['issue' => ['id' => $this->issue->id], 'event' => ['event_id' => $older->event_id]]);
-
-        $data = $this->payload(RustybarServer::actingAs($this->actingWith())->tool(GetEventTool::class, ['event_id' => $older->event_id]));
+        $data = $this->toolData(GetEventTool::class, ['event_id' => str_replace('-', '', $older->event_id)]);
 
         $this->assertSame($older->event_id, $data['event']['event_id']);
+        $this->assertSame($this->issue->id, $data['issue']['id']);
         $this->assertSame('/app/Services/InvoiceMailer.php', $data['code_locations'][0]['filename']);
     }
 
@@ -247,50 +257,41 @@ class ProductToolsTest extends TestCase
         $first = Event::factory()->create(['issue_id' => $this->issue->id, 'project_id' => $this->project->id, 'received_at' => now()->subHour()]);
         $second = Event::factory()->create(['issue_id' => $this->issue->id, 'project_id' => $this->project->id, 'received_at' => now()]);
 
-        $data = $this->payload(RustybarServer::actingAs($this->actingWith())->tool(ListEventsTool::class, ['issue_id' => $this->issue->id]));
+        $data = $this->toolData(ListEventsTool::class, ['issue_id' => $this->issue->id]);
 
         $this->assertSame([$second->event_id, $first->event_id], array_column($data['events'], 'event_id'));
         $this->assertSame(['event_id', 'received_at', 'occurred_at', 'environment', 'release', 'level', 'platform', 'user_id', 'message'], array_keys($data['events'][0]));
     }
 
-    public function test_resolve_issue_calls_the_shared_action(): void
+    public function test_resolve_and_unresolve_change_the_issue_and_record_the_activity(): void
     {
-        $action = Mockery::mock(ResolveIssue::class);
-        $action->shouldReceive('handle')
-            ->once()
-            ->with(Mockery::on(fn (Issue $issue) => $issue->is($this->issue)), Mockery::on(fn (User $actor) => $actor->is($this->owner)), '2026.12.2')
-            ->andReturnUsing(fn (Issue $issue) => tap($issue)->forceFill(['status' => IssueStatus::Resolved, 'resolved_in_release' => '2026.12.2']));
-        $this->app->instance(ResolveIssue::class, $action);
-
-        $data = $this->payload(RustybarServer::actingAs($this->actingWith())->tool(ResolveIssueTool::class, ['issue_id' => $this->issue->id, 'in_release' => '2026.12.2']));
+        $data = $this->toolData(ResolveIssueTool::class, ['issue_id' => $this->issue->id, 'in_release' => '2026.12.2']);
 
         $this->assertSame('resolved', $data['issue']['status']);
         $this->assertSame('2026.12.2', $data['issue']['resolved_in_release']);
+        $this->assertSame(IssueStatus::Resolved, $this->issue->fresh()->status);
+        $this->assertTrue(IssueActivity::query()->where('issue_id', $this->issue->id)->where('type', 'resolved_in_release')->where('user_id', $this->owner->id)->exists());
+
+        $data = $this->toolData(UnresolveIssueTool::class, ['issue_id' => $this->issue->id]);
+
+        $this->assertSame('unresolved', $data['issue']['status']);
+        $this->assertNull($this->issue->fresh()->resolved_in_release);
     }
 
-    public function test_unresolve_issue_calls_the_shared_action(): void
-    {
-        $action = Mockery::mock(UnresolveIssue::class);
-        $action->shouldReceive('handle')->once()->with(Mockery::type(Issue::class), Mockery::type(User::class))->andReturnArg(0);
-        $this->app->instance(UnresolveIssue::class, $action);
-
-        $data = $this->payload(RustybarServer::actingAs($this->actingWith())->tool(UnresolveIssueTool::class, ['issue_id' => $this->issue->id]));
-
-        $this->assertSame($this->issue->id, $data['issue']['id']);
-    }
-
-    public function test_mute_issue_passes_the_end_time(): void
+    public function test_mute_issue_sets_the_end_time(): void
     {
         $this->freezeTime();
-        $action = Mockery::mock(MuteIssue::class);
-        $action->shouldReceive('handle')
-            ->twice()
-            ->with(Mockery::type(Issue::class), Mockery::type(User::class), Mockery::on(fn (?CarbonInterface $until) => $until === null || $until->equalTo(now()->addHours(6))))
-            ->andReturnArg(0);
-        $this->app->instance(MuteIssue::class, $action);
 
-        $this->payload(RustybarServer::actingAs($this->actingWith())->tool(MuteIssueTool::class, ['issue_id' => $this->issue->id, 'for_hours' => 6]));
-        $this->payload(RustybarServer::actingAs($this->actingWith())->tool(MuteIssueTool::class, ['issue_id' => $this->issue->id]));
+        $data = $this->toolData(MuteIssueTool::class, ['issue_id' => $this->issue->id, 'for_hours' => 6]);
+
+        $this->assertSame('muted', $data['issue']['status']);
+        $this->assertTrue($this->issue->fresh()->muted_until->equalTo(now()->addHours(6)->startOfSecond()));
+
+        $data = $this->toolData(MuteIssueTool::class, ['issue_id' => $this->issue->id]);
+        $this->assertNull($data['issue']['muted_until']);
+
+        $response = RustybarServer::actingAs($this->actingWith())->tool(MuteIssueTool::class, ['issue_id' => $this->issue->id, 'until' => '2001-01-01T00:00:00Z']);
+        $this->assertTrue($this->isError($response));
     }
 
     public function test_assign_issue_finds_a_member_of_the_organization_and_can_unassign(): void
@@ -299,45 +300,39 @@ class ProductToolsTest extends TestCase
         $this->project->organization->users()->attach($member->id, ['role' => Organization::ROLE_MEMBER]);
         $outsider = User::factory()->create(['email' => 'outsider@example.com']);
 
-        $action = Mockery::mock(AssignIssue::class);
-        $action->shouldReceive('handle')
-            ->twice()
-            ->with(Mockery::type(Issue::class), Mockery::type(User::class), Mockery::on(fn (?User $assignee) => $assignee === null || $assignee->is($member)))
-            ->andReturnArg(0);
-        $this->app->instance(AssignIssue::class, $action);
+        $data = $this->toolData(AssignIssueTool::class, ['issue_id' => $this->issue->id, 'assignee_email' => 'dev@example.com']);
+        $this->assertSame('dev@example.com', $data['issue']['assignee']['email']);
+        $this->assertSame($member->id, $this->issue->fresh()->assigned_user_id);
 
-        $this->payload(RustybarServer::actingAs($this->actingWith())->tool(AssignIssueTool::class, ['issue_id' => $this->issue->id, 'assignee_email' => 'dev@example.com']));
-        $this->payload(RustybarServer::actingAs($this->actingWith())->tool(AssignIssueTool::class, ['issue_id' => $this->issue->id, 'assignee_email' => null]));
+        $data = $this->toolData(AssignIssueTool::class, ['issue_id' => $this->issue->id, 'assignee_email' => null]);
+        $this->assertNull($data['issue']['assignee']);
 
         $response = RustybarServer::actingAs($this->actingWith())->tool(AssignIssueTool::class, ['issue_id' => $this->issue->id, 'assignee_email' => $outsider->email]);
         $this->assertTrue($this->isError($response));
         $response->assertSee('assignee_not_member');
     }
 
-    public function test_comment_issue_calls_the_shared_action(): void
+    public function test_comment_issue_adds_a_comment(): void
     {
-        $action = Mockery::mock(CommentOnIssue::class);
-        $action->shouldReceive('handle')
-            ->once()
-            ->with(Mockery::type(Issue::class), Mockery::type(User::class), 'The fix is in PR 42.')
-            ->andReturnUsing(fn (Issue $issue, User $actor, string $body) => IssueComment::query()->create(['issue_id' => $issue->id, 'user_id' => $actor->id, 'body' => $body]));
-        $this->app->instance(CommentOnIssue::class, $action);
-
-        $data = $this->payload(RustybarServer::actingAs($this->actingWith())->tool(CommentIssueTool::class, ['issue_id' => $this->issue->id, 'body' => 'The fix is in PR 42.']));
+        $data = $this->toolData(CommentIssueTool::class, ['issue_id' => $this->issue->id, 'body' => 'The fix is in PR 42.']);
 
         $this->assertSame('The fix is in PR 42.', $data['comment']['body']);
         $this->assertSame('owner@example.com', $data['comment']['user']['email']);
+        $this->assertSame(1, $this->issue->comments()->count());
+
+        $response = RustybarServer::actingAs($this->actingWith())->tool(CommentIssueTool::class, ['issue_id' => $this->issue->id, 'body' => '   ']);
+        $this->assertTrue($this->isError($response));
     }
 
     public function test_a_write_tool_refuses_an_issue_of_another_organization(): void
     {
         $hidden = Issue::factory()->create();
-        $this->app->instance(ResolveIssue::class, Mockery::mock(ResolveIssue::class)->shouldNotReceive('handle')->getMock());
 
         $response = RustybarServer::actingAs($this->actingWith())->tool(ResolveIssueTool::class, ['issue_id' => $hidden->id]);
 
         $this->assertTrue($this->isError($response));
         $response->assertSee('issue_not_found');
+        $this->assertSame(IssueStatus::Unresolved, $hidden->fresh()->status);
     }
 
     public function test_list_releases_counts_the_new_issues_of_each_release(): void
@@ -345,7 +340,7 @@ class ProductToolsTest extends TestCase
         Release::query()->create(['project_id' => $this->project->id, 'version' => '2026.12.1', 'released_at' => now()->subDay()]);
         Release::query()->create(['project_id' => $this->project->id, 'version' => '2026.12.2']);
 
-        $data = $this->payload(RustybarServer::actingAs($this->actingWith())->tool(ListReleasesTool::class, ['project' => 'shop']));
+        $data = $this->toolData(ListReleasesTool::class, ['project' => 'shop']);
 
         $this->assertSame(['2026.12.2', '2026.12.1'], array_column($data['releases'], 'version'));
         $this->assertSame(1, $data['releases'][1]['new_issues']);

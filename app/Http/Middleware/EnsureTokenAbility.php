@@ -2,10 +2,10 @@
 
 namespace App\Http\Middleware;
 
+use App\Support\TokenAbilities;
 use Closure;
 use Illuminate\Http\Request;
 use Laravel\Sanctum\Contracts\HasAbilities;
-use Laravel\Sanctum\PersonalAccessToken;
 use Laravel\Sanctum\TransientToken;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -26,10 +26,8 @@ class EnsureTokenAbility
             return $next($request);
         }
 
-        $abilities = $token instanceof PersonalAccessToken ? $token->getAttribute('abilities') : null;
-        $noList = $abilities === [] || ($abilities === null && $token instanceof PersonalAccessToken && $token->exists);
-
-        if ($noList || $token->can($ability)) {
+        // TokenAbilities is the one rule for the REST API and the MCP tools.
+        if (TokenAbilities::allows($token, $ability)) {
             return $next($request);
         }
 

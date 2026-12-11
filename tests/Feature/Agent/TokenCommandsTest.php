@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Agent;
 
+use App\Http\Middleware\EnsureTokenAbility;
 use App\Models\User;
 use App\Support\TokenAbilities;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -132,6 +133,42 @@ class TokenCommandsTest extends TestCase
         [$exit, $json] = $this->runJson('rustybar:token:revoke', ['id' => 'abc']);
         $this->assertSame(2, $exit);
         $this->assertSame('invalid_id', $json['errors'][0]['code']);
+    }
+
+    public function test_the_api_routes_use_only_the_product_abilities(): void
+    {
+        $abilities = collect(app('router')->getRoutes()->getRoutes())
+            ->flatMap(fn ($route) => $route->gatherMiddleware())
+            ->filter(fn ($middleware) => is_string($middleware) && str_starts_with($middleware, EnsureTokenAbility::class.':'))
+            ->map(fn (string $middleware) => substr($middleware, strlen(EnsureTokenAbility::class) + 1))
+            ->unique()->sort()->values()->all();
+
+        $this->assertNotEmpty($abilities);
+        $this->assertSame([], array_diff($abilities, TokenAbilities::PRODUCT));
+        $this->assertSame([], array_diff(TokenAbilities::PRODUCT, $abilities));
+    }
+
+    public function test_the_api_and_the_mcp_server_answer_the_same_for_each_token(): void
+    {
+        $project = $this->firstProject();
+        $cases = [
+            'full access (*)' => [['*'], 200],
+            'empty list' => [[], 200],
+            'projects:read' => [['projects:read'], 200],
+            'issues:read only' => [['issues:read'], 403],
+            'instance_admin' => [[TokenAbilities::INSTANCE_ADMIN], 403],
+        ];
+
+        foreach ($cases as $label => [$abilities, $status]) {
+            $token = $this->owner->createToken($label, $abilities);
+
+            $this->withHeader('Authorization', 'Bearer '.$token->plainTextToken)
+                ->getJson("/api/v1/projects/{$project->id}")
+                ->assertStatus($status);
+            $this->app['auth']->forgetGuards();
+
+            $this->assertSame($status === 200, TokenAbilities::allows($token->accessToken, TokenAbilities::PROJECTS_READ), $label);
+        }
     }
 
     public function test_the_abilities_class_answers_for_a_full_access_token(): void

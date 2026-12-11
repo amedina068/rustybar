@@ -30,7 +30,7 @@ class DoctorCommandTest extends TestCase
         $this->spool = storage_path('framework/testing/spool-'.getmypid());
         File::deleteDirectory($this->spool);
         File::ensureDirectoryExists($this->spool);
-        config(['rustybar.ingest.spool_path' => $this->spool, 'rustybar.ingest.spool_max_bytes' => 1000]);
+        config(['rustybar.ingest.spool_path' => $this->spool, 'rustybar.ingest.spool_max_mb' => 1]);
     }
 
     protected function tearDown(): void
@@ -92,17 +92,28 @@ class DoctorCommandTest extends TestCase
 
     public function test_the_spool_check_reads_the_size_and_the_limit(): void
     {
-        File::put($this->spool.'/a.json', str_repeat('x', 850));
+        File::put($this->spool.'/a.json', str_repeat('x', 870_000));
 
         [, $json] = $this->runJson('rustybar:doctor');
         $this->assertSame('warn', $this->checks($json)['spool']['status']);
 
-        File::put($this->spool.'/b.json', str_repeat('x', 200));
+        File::put($this->spool.'/b.json', str_repeat('x', 200_000));
 
         [$exit, $json] = $this->runJson('rustybar:doctor');
         $this->assertSame('fail', $this->checks($json)['spool']['status']);
         $this->assertStringContainsString('429', $this->checks($json)['spool']['message']);
         $this->assertSame(1, $exit);
+    }
+
+    public function test_the_spool_limit_comes_from_the_variable_of_the_ingest(): void
+    {
+        $config = require base_path('config/rustybar.php');
+        $this->assertSame(512, $config['ingest']['spool_max_mb']);
+        $this->assertSame('/data/spool', $config['ingest']['spool_path']);
+        $this->assertStringContainsString("env('RUSTYBAR_SPOOL_MAX_MB', 512)", (string) file_get_contents(base_path('config/rustybar.php')));
+        $this->assertStringContainsString("env('RUSTYBAR_SPOOL_DIR', '/data/spool')", (string) file_get_contents(base_path('config/rustybar.php')));
+
+        $this->assertSame(1_048_576, app(IngestHealth::class)->spool()['limit_bytes']);
     }
 
     public function test_fix_creates_a_missing_spool_folder_and_runs_no_unsafe_fix(): void
@@ -150,6 +161,9 @@ class DoctorCommandTest extends TestCase
         $check = $this->checks($json)['alert_dispatcher'];
         $this->assertSame('warn', $check['status']);
         $this->assertStringContainsString('1 alert signal', $check['message']);
+        $this->assertStringContainsString('rustybar-alerts', $check['fix']);
+        $this->assertStringContainsString('php artisan rustybar:alerts:dispatch --loop', $check['fix']);
+        $this->assertArrayHasKey('rustybar:alerts:dispatch', Artisan::all());
     }
 
     public function test_fresh_heartbeats_are_ok(): void

@@ -187,7 +187,7 @@ class InstanceDoctor
         return match (true) {
             ! $spool['exists'] => DoctorCheck::warn('spool', "The spool folder {$spool['path']} does not exist.", 'Run php artisan rustybar:doctor --fix, or set RUSTYBAR_SPOOL_DIR to the spool folder of the ingest.'),
             ! $spool['writable'] => DoctorCheck::fail('spool', "The spool folder {$spool['path']} is not writable. The ingest cannot accept events.", 'Give the user of the ingest write access to the spool folder.'),
-            $spool['bytes'] >= $spool['limit_bytes'] => DoctorCheck::fail('spool', "The spool holds {$spool['bytes']} bytes, the limit is {$spool['limit_bytes']}. The ingest refuses new events with 429.", 'Make sure that the database answers, so that the ingest worker can empty the spool. Or set a larger RUSTYBAR_SPOOL_MAX_BYTES.'),
+            $spool['bytes'] >= $spool['limit_bytes'] => DoctorCheck::fail('spool', "The spool holds {$spool['bytes']} bytes, the limit is {$spool['limit_bytes']}. The ingest refuses new events with 429.", 'Make sure that the database answers, so that the ingest worker can empty the spool. Or set a larger RUSTYBAR_SPOOL_MAX_MB.'),
             $spool['used_ratio'] >= IngestHealth::SPOOL_WARN_RATIO => DoctorCheck::warn('spool', "The spool is {$used}% full ({$spool['bytes']} of {$spool['limit_bytes']} bytes).", 'Make sure that the database is fast enough for the event rate. Read get-ingest-health for the events each minute.'),
             default => DoctorCheck::ok('spool', "The spool is writable and {$used}% full."),
         };
@@ -250,7 +250,7 @@ class InstanceDoctor
         return DoctorCheck::warn(
             'alert_dispatcher',
             $waiting.' '.Str::plural('alert signal', $waiting).' waited longer than '.self::SIGNAL_STALE_MINUTES.' minutes. The alert dispatcher does not run, so no alert goes out.',
-            'Make sure that the alert dispatcher runs. In the Docker image, s6 starts it. Outside Docker, run php artisan rustybar:alerts:dispatch.',
+            'In the Docker image, the s6 service rustybar-alerts runs the dispatcher: read docker logs, and make sure that RUSTYBAR_ALERTS is not false. Outside Docker, run php artisan rustybar:alerts:dispatch --loop as a service.',
         );
     }
 

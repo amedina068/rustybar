@@ -7,6 +7,7 @@ use App\Models\Issue;
 use App\Models\Project;
 use App\Models\User;
 use App\Support\TokenAbilities;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\ValidationException;
@@ -43,8 +44,8 @@ abstract class ProductTool extends Tool
 
     /**
      * Runs the body for the user of the request. It returns an error when
-     * the token does not have the ability, and turns a validation error into
-     * an error with a fix.
+     * the token does not have the ability. A validation error or a refusal of
+     * the issue policy becomes an error with a fix.
      *
      * @param  callable(User): (Response|ResponseFactory)  $callback
      */
@@ -64,6 +65,8 @@ abstract class ProductTool extends Tool
             return $callback($user);
         } catch (ValidationException $exception) {
             return self::error('invalid_arguments', collect($exception->errors())->flatten()->implode(' '), 'Correct the arguments and call the tool again.');
+        } catch (AuthorizationException) {
+            return self::error('forbidden', 'You cannot change this issue.', 'Ask an owner of the organization to add you as a member.');
         }
     }
 

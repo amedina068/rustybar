@@ -43,7 +43,7 @@ class GetSettingsTool extends AdminTool
                 'ingest_enabled' => IngestHealth::enabled(),
                 'ingest_health_url' => IngestHealth::url(),
                 'spool_path' => (string) config('rustybar.ingest.spool_path'),
-                'spool_max_bytes' => (int) config('rustybar.ingest.spool_max_bytes'),
+                'spool_max_mb' => (int) config('rustybar.ingest.spool_max_mb'),
                 'mcp_admin_http_enabled' => (bool) config('mcp.admin_enabled'),
             ],
         ]));

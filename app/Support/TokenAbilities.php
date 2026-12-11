@@ -10,7 +10,8 @@ use Laravel\Sanctum\PersonalAccessToken;
  *
  * A product token opens `/mcp` and the REST API. It carries one or more of
  * the product abilities. A token with no abilities list (Sanctum stores
- * `*`) keeps full product access.
+ * `*`, or an empty list) keeps full product access. The REST API
+ * (EnsureTokenAbility) and the MCP tools both ask `allows()`.
  *
  * `instance_admin` is not a product ability. It opens only `/mcp/admin`, when
  * `MCP_ADMIN_ENABLED=true`, and no product route. Only `rustybar:token:create`
@@ -67,9 +68,14 @@ final class TokenAbilities
             return $token->can($ability);
         }
 
-        $abilities = self::of($token);
+        // A stored token with an empty list is the same as `*`: a token from
+        // before the abilities. A token that is not stored (Sanctum::actingAs
+        // in a test) has no list, so it answers through can().
+        if ($token->exists && self::of($token) === []) {
+            return true;
+        }
 
-        return in_array('*', $abilities, true) || in_array($ability, $abilities, true);
+        return $token->can($ability);
     }
 
     /**
