@@ -5,6 +5,7 @@ use App\Http\Controllers\LoginLinkController;
 use App\Http\Controllers\Organization\MemberController;
 use App\Http\Controllers\Organization\NotificationChannelController;
 use App\Http\Controllers\Projects\AlertRuleController;
+use App\Http\Controllers\Projects\FirstEventController;
 use App\Http\Controllers\Projects\IssueController;
 use App\Http\Controllers\Projects\IssueStateController;
 use App\Http\Controllers\Projects\ProjectController;
@@ -78,6 +79,10 @@ Route::middleware(['auth', 'verified'])->group(function () {
     // One project. A project of another organization answers 404.
     Route::prefix('projects/{project}')->whereNumber('project')->scopeBindings()->group(function () {
         Route::get('/', [ProjectController::class, 'show'])->name('projects.show');
+
+        // The first-run page: the DSN, the SDK snippets and a test command.
+        // It polls until the first event arrives.
+        Route::get('first-event', FirstEventController::class)->name('projects.first-event');
 
         Route::get('issues', [IssueController::class, 'index'])->name('projects.issues.index');
         Route::post('issues/bulk', [IssueStateController::class, 'bulk'])->name('projects.issues.bulk');

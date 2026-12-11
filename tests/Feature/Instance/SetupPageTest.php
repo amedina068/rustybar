@@ -60,7 +60,9 @@ class SetupPageTest extends TestCase
 
     public function test_the_form_creates_the_owner_the_organization_and_the_project(): void
     {
-        $this->post('/setup', $this->form())->assertRedirect(route('dashboard'));
+        $response = $this->post('/setup', $this->form());
+
+        $response->assertRedirect(route('projects.first-event', Project::query()->sole()));
 
         $owner = User::query()->sole();
         $this->assertAuthenticatedAs($owner);

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Actions\Instance\CreateInstanceOwner;
+use App\Models\Project;
 use App\Support\InstanceSetup;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -13,7 +14,8 @@ use Inertia\Response;
 
 /**
  * The first-run page of a self-hosted instance. It creates the owner account,
- * the organization and the first project.
+ * the organization and the first project. Then it sends the owner to the
+ * first-event page of that project.
  *
  * The page shows the form only for the correct setup token. Without the token,
  * it tells the operator where to find the setup URL. After the first user
@@ -86,7 +88,13 @@ class SetupController extends Controller
         Auth::login($owner);
         $request->session()->regenerate();
 
-        return redirect()->route('dashboard');
+        // The owner continues on the first-run page of the first project. It
+        // shows the DSN and the SDK snippets.
+        $project = Project::query()->whereIn('organization_id', $owner->organizations()->select('organizations.id'))->orderBy('id')->first();
+
+        return $project === null
+            ? redirect()->route('dashboard')
+            : redirect()->route('projects.first-event', $project);
     }
 
     /**
