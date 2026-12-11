@@ -1,0 +1,11 @@
+{
+  "name": "rustybar-compat-node-rollbar",
+  "private": true,
+  "description": "The compat case for the rollbar package (Node) with Express.",
+  "license": "MIT",
+  "type": "module",
+  "dependencies": {
+    "express": "5.3.0",
+    "rollbar": "4.2.1"
+  }
+}

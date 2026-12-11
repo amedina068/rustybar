@@ -1,0 +1,20 @@
+{
+  "$comment": "pyrollbar has no telemetry (breadcrumbs) and no tags, so the scenario expects neither.",
+  "name": "python-rollbar",
+  "sdk": "pyrollbar",
+  "protocol": "rollbar",
+  "rate_limit": true,
+  "timeout": 300,
+  "scenarios": [
+    {
+      "id": "checkout",
+      "title": "compat pyrollbar checkout failed",
+      "culprit": ["compat_checkout", "/compat/checkout", "checkout"],
+      "level": "error",
+      "count": 10,
+      "stacktrace": {"function": "compat_checkout", "context": "raise CompatCheckoutError"},
+      "user": "compat-user-1",
+      "request": {"url": "/compat/checkout", "method": "POST"}
+    }
+  ]
+}

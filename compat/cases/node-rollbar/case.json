@@ -1,0 +1,21 @@
+{
+  "$comment": "Rollbar has no tags. The breadcrumb is a Rollbar telemetry event.",
+  "name": "node-rollbar",
+  "sdk": "rollbar (Node)",
+  "protocol": "rollbar",
+  "rate_limit": true,
+  "timeout": 300,
+  "scenarios": [
+    {
+      "id": "checkout",
+      "title": "compat node rollbar checkout failed",
+      "culprit": ["compatCheckout", "/compat/checkout"],
+      "level": "error",
+      "count": 10,
+      "stacktrace": {"function": "compatCheckout", "context": "throw new CompatCheckoutError", "vendor_frames": true},
+      "breadcrumbs": ["compat breadcrumb"],
+      "user": "compat-user-1",
+      "request": {"url": "/compat/checkout", "method": "POST"}
+    }
+  ]
+}
