@@ -12,7 +12,11 @@ here=$(cd "$(dirname "$0")" && pwd)
 sqlite_file=$1
 pg_url=${2:-}
 
-sqlite3 "$sqlite_file" .schema | grep -v '^CREATE TABLE sqlite_sequence' > "$here/sqlite.sql"
+# Some versions of the sqlite3 shell print "CREATE TABLE IF NOT EXISTS".
+# The sed command makes the output the same for each version.
+sqlite3 "$sqlite_file" .schema \
+    | grep -v '^CREATE TABLE sqlite_sequence' \
+    | sed 's/^CREATE TABLE IF NOT EXISTS /CREATE TABLE /' > "$here/sqlite.sql"
 
 if [ -n "$pg_url" ]; then
     pg_dump --schema-only --no-owner --no-privileges --no-comments "$pg_url" \

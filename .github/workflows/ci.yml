@@ -294,6 +294,8 @@ jobs:
 
       - name: Start the ingest and read /healthz
         working-directory: ingest
+        env:
+          RUSTYBAR_SPOOL_DIR: /tmp/rustybar-spool
         run: |
           cargo build --locked --bin rustybar-ingest
           target/debug/rustybar-ingest &
