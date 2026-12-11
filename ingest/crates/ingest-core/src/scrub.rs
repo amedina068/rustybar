@@ -168,6 +168,7 @@ impl Scrubber {
                 }
                 if let Some(data) = crumb.get_mut("data") {
                     self.deep(data);
+                    self.crumb_url(data);
                 }
             }
         }
@@ -303,6 +304,20 @@ impl Scrubber {
             scrubbed.push_str(fragment);
         }
         scrubbed
+    }
+
+    /// Applies the `request.url` rules to `data.url` of a fetch, xhr, or
+    /// http breadcrumb, and the `query_string` rules to `data["http.query"]`.
+    fn crumb_url(&self, data: &mut Value) {
+        if let Some(Value::String(url)) = data.get_mut("url") {
+            *url = self.url(url);
+        }
+        if let Some(Value::String(query)) = data.get_mut("http.query") {
+            *query = match query.strip_prefix('?') {
+                Some(rest) => format!("?{}", self.query_string(rest)),
+                None => self.query_string(query),
+            };
+        }
     }
 
     /// Applies rule 3 to the keys and rule 4 to the strings, at all depths.
@@ -604,6 +619,41 @@ mod tests {
             scrubbed["request"]["url"],
             "https://shop.example.com/cart/42?api-key=[Filtered]&page=2#top"
         );
+    }
+
+    #[test]
+    fn the_query_of_a_breadcrumb_url_is_scrubbed() {
+        // Fetch, xhr, and http breadcrumbs keep the query in data.url.
+        let raw = event(json!({
+            "breadcrumbs": [
+                {"timestamp": "2026-12-11T10:39:59.000000Z", "level": "info", "type": "http", "category": "fetch", "data": {
+                    "method": "GET",
+                    "url": "https://api.example.com/v1/me?access_token=abc&page=2#top",
+                    "status_code": 200,
+                }},
+                {"timestamp": "2026-12-11T10:39:59.000000Z", "level": "info", "type": "http", "category": "http", "data": {
+                    "url": "/callback?code=1&client_secret=s",
+                    "http.query": "?token=abc&page=2",
+                }},
+                {"timestamp": "2026-12-11T10:39:59.000000Z", "level": "info", "type": "navigation",
+                 "data": {"from": "/a", "to": "/b"}},
+            ],
+        }));
+
+        let scrubbed = serde_json::to_value(Scrubber::defaults().scrub(raw)).unwrap();
+        let crumbs = &scrubbed["breadcrumbs"];
+
+        assert_eq!(
+            crumbs[0]["data"]["url"],
+            "https://api.example.com/v1/me?access_token=[Filtered]&page=2#top"
+        );
+        assert_eq!(crumbs[0]["data"]["status_code"], 200);
+        assert_eq!(
+            crumbs[1]["data"]["url"],
+            "/callback?code=1&client_secret=[Filtered]"
+        );
+        assert_eq!(crumbs[1]["data"]["http.query"], "?token=[Filtered]&page=2");
+        assert_eq!(crumbs[2]["data"]["to"], "/b");
     }
 
     #[test]
