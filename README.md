@@ -13,6 +13,8 @@ docker logs -f rustybar
 
 You need no `.env` file, no keys and no database server. The setup page creates the owner account, the organization and the first project. Then the app shows the DSN of the project, the SDK snippets and a test command.
 
+The app answers only at its own URL. The default URL is `http://localhost:8080`. If you publish another host port, or you open the app at the IP address of the server, set `APP_URL` to that address, for example `-e APP_URL=http://192.168.1.50:8080`. Without it, the app answers `400` for the IP address, and the page and the links use port 8080. For a domain name, see [Run in production](#run-in-production).
+
 | The issues of a project | An issue with its stack trace |
 |---|---|
 | ![The issue list with the level, the count of events and users, and a 24-hour chart for each issue](.github/screenshots/issues.webp) | ![An issue page with the Laravel queue context and the stack trace with source context](.github/screenshots/issue.webp) |
@@ -247,10 +249,11 @@ Use the official Rollbar SDK. Set the access token and the endpoint to the rusty
    composer require rollbar/rollbar-laravel
    ```
 
-2. Add the token to .env.
+2. Add the token to .env. Add the rollbar channel to the log stack.
 
    ```dotenv
    ROLLBAR_TOKEN=<post_server_item token>
+   LOG_STACK=single,rollbar
    ```
 
 3. Add the endpoint to the rollbar channel in config/logging.php.
@@ -481,10 +484,16 @@ The Compose file has a `postgres` profile:
 ```bash
 git clone https://github.com/amedina068/rustybar.git
 cd rustybar
-cp .env.example .env
+cat > .env <<EOF
+COMPOSE_PROFILES=postgres
+DB_CONNECTION=pgsql
+DB_DATABASE=rustybar
+DB_USERNAME=rustybar
+DB_PASSWORD=$(openssl rand -hex 24)
+EOF
 ```
 
-In `.env`, remove the `#` from the lines of the "Postgres" block. Set `DB_PASSWORD` to a new value from `openssl rand -hex 24`. The block sets `COMPOSE_PROFILES=postgres`, so Compose also starts Postgres. Then start the stack:
+`COMPOSE_PROFILES=postgres` makes Compose also start Postgres. Do not copy `.env.example` to `.env` for Compose. That file is for development. It sets `APP_ENV=local`, `APP_DEBUG=true` and `APP_URL=http://localhost:8000`, so the app shows debug pages, does not check the host, and makes links to the wrong port. Then start the stack:
 
 ```bash
 docker compose up -d --build
