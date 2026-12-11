@@ -361,10 +361,8 @@ async fn the_secondary_hash_joins_an_event_with_other_in_app_flags() {
 #[tokio::test]
 async fn the_default_and_the_project_pii_rules_apply() {
     for mut app in TestApp::all().await {
-        app.exec(
-            r#"UPDATE projects SET scrub_rules = '[{"type": "key", "value": "iban"}]' WHERE id = 1"#,
-        )
-        .await;
+        app.exec(r#"UPDATE projects SET scrub_rules = '["iban","phone"]' WHERE id = 1"#)
+            .await;
         app.reload().await;
         let id = new_id();
         let event = json!({
@@ -376,7 +374,7 @@ async fn the_default_and_the_project_pii_rules_apply() {
                 "cookies": "laravel_session=abc",
                 "data": {"password": "p", "email": "ana@example.com"}
             },
-            "extra": {"iban": "DE00", "cookie": "a=b", "retry": 1},
+            "extra": {"iban": "DE00", "phone_number": "555-0100", "cookie": "a=b", "retry": 1},
             "user": {"id": "42", "email": "ana@example.com"}
         });
         send_event(&app, &event).await;
@@ -394,6 +392,7 @@ async fn the_default_and_the_project_pii_rules_apply() {
         assert_eq!(stored["request"]["data"]["password"], "[Filtered]");
         assert_eq!(stored["request"]["data"]["email"], "ana@example.com");
         assert_eq!(stored["extra"]["iban"], "[Filtered]");
+        assert_eq!(stored["extra"]["phone_number"], "[Filtered]");
         assert_eq!(stored["extra"]["cookie"], "[Filtered]");
         assert_eq!(stored["extra"]["retry"], 1);
         assert_eq!(stored["user"]["email"], "ana@example.com");

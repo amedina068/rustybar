@@ -55,7 +55,7 @@ Rust reads the projects into a memory cache. The cache reloads when `MAX(updated
 | `platform` | `varchar` | `character varying(32)` | yes | Laravel | |
 | `grouping_version` | `integer` | `smallint` | no | Laravel | Rust reads it. The version of the grouping rules for new issues. Default `1`. |
 | `scrub_defaults` | `tinyint(1)` | `boolean` | no | Laravel | Rust reads it. When true, Rust applies the default PII rules. Default true. |
-| `scrub_rules` | `text` | `json` | yes | Laravel | Rust reads it. The extra PII rules of the project, as a JSON array. M1 defines the shape. |
+| `scrub_rules` | `text` | `json` | yes | Laravel | Rust reads it. The extra PII rules of the project: a JSON array of lowercase key words, for example `["iban","phone"]`. A value under a key that contains one of the words becomes `[Filtered]`, as with PII rule 3. Rust also reads the items `{"type": "key", "value": "iban"}` (the same rule) and `{"type": "pattern", "value": "ACC-[0-9]+"}` (each match of the regular expression, in the places of PII rule 4). Rust ignores an item that it cannot read. |
 | `rate_limit_per_minute` | `integer` | `integer` | yes | Laravel | Rust reads it. The events that the project accepts each minute. Null means no project limit. |
 | `event_retention_days` | `integer` | `smallint` | no | Laravel | The retention job of Laravel reads it. Default `90`. |
 | `created_at` | `datetime` | `timestamp(0) without time zone` | yes | Laravel | |
@@ -88,7 +88,7 @@ On a new event for an existing issue, Rust sets `last_seen`, adds 1 to `times_se
 Regression: when `status = 'resolved'`, a new event is a regression in these two cases:
 
 - `resolved_in_release` is null.
-- `resolved_in_release` is set, the event has a release, and the release is not equal to `resolved_in_release`.
+- `resolved_in_release` is set, the event has a release, and the release is not equal to `resolved_in_release`. When both releases are in `releases`, the release of the event must also be newer: its `releases.id` is higher. An event from an older release is not a regression.
 
 On a regression, Rust sets `status = 'unresolved'`, `resolved_at = NULL`, `is_regression = true`, and `regressed_at`, in the same transaction as the event. Then it writes one `issue_signals` row with `kind = 'regression'`. This is the only change of `status` that Rust makes. A muted issue (`status = 'muted'`) gets its events and counters, but no state change from Rust.
 
@@ -113,7 +113,7 @@ On a regression, Rust sets `status = 'unresolved'`, `resolved_at = NULL`, `is_re
 | `first_seen` | `datetime` | `timestamp(0) without time zone` | no | Rust | Set at insert. |
 | `last_seen` | `datetime` | `timestamp(0) without time zone` | no | Rust | |
 | `times_seen` | `integer` | `bigint` | no | Rust | The count of events. Default `0`. |
-| `users_seen` | `integer` | `integer` | no | Rust | The count of distinct users. Default `0`. M1 defines how Rust counts them. |
+| `users_seen` | `integer` | `integer` | no | Rust | The count of distinct users. Default `0`. Rust adds 1 when the event has a `user_id` and no other event of the issue has that `user_id`. An event with no `user_id` does not count. When the retention job deletes the events, a user can count again. |
 | `first_release` | `varchar` | `character varying(200)` | yes | Rust | Set at insert. |
 | `last_release` | `varchar` | `character varying(200)` | yes | Rust | |
 | `created_at` | `datetime` | `timestamp(0) without time zone` | yes | Rust | Set at insert. |
@@ -188,7 +188,7 @@ Laravel decides if a signal sends a notification, for example not for a muted is
 | `kind` | `varchar` | `character varying(32)` | no | Rust | `new_issue`, `regression`, or `threshold`. |
 | `event_id` | `varchar` | `uuid` | yes | Rust | The event that made the signal. |
 | `alert_rule_id` | `integer` | `bigint` | yes | Rust | Set only for `threshold`. |
-| `data` | `text` | `json` | yes | Rust | For `threshold`: `{"count": 120, "window_minutes": 60}`. |
+| `data` | `text` | `json` | yes | Rust | For `threshold`: `{"count": 120, "window_minutes": 60}`. Rust stops the count at `threshold_count`, so `count` is the threshold that the issue reached. |
 | `created_at` | `datetime` | `timestamp(0) without time zone` | no | Rust | |
 | `processed_at` | `datetime` | `timestamp(0) without time zone` | yes | Laravel | |
 | `attempts` | `integer` | `smallint` | no | Laravel | The send attempts of the dispatcher. Default `0`. |

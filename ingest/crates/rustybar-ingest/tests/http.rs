@@ -4,6 +4,8 @@
 mod support;
 
 use std::io::Write;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
@@ -671,6 +673,79 @@ async fn large_bodies_are_413() {
     assert_eq!(answer.status, StatusCode::PAYLOAD_TOO_LARGE, "gzip bomb");
 
     assert_eq!(app.state.spool().pending(), 0);
+}
+
+// ---- Early answers read the whole body ----
+
+/// A body of 8 chunks: `first`, 6 chunks of 64 KiB of spaces, and `last`.
+/// It counts the chunks that the server read. NGINX streams the body to
+/// the ingest. If the ingest answers before it reads the body to the end,
+/// NGINX gives the SDK a 502.
+fn counted_body(first: &'static str, last: &'static str) -> (Body, Arc<AtomicUsize>) {
+    let read = Arc::new(AtomicUsize::new(0));
+    let counter = read.clone();
+    let chunks = (0..8).map(move |index| {
+        counter.fetch_add(1, Ordering::SeqCst);
+        Ok::<_, std::io::Error>(match index {
+            0 => bytes::Bytes::from_static(first.as_bytes()),
+            7 => bytes::Bytes::from_static(last.as_bytes()),
+            _ => bytes::Bytes::from(vec![b' '; 64 * 1024]),
+        })
+    });
+    (Body::from_stream(futures_util::stream::iter(chunks)), read)
+}
+
+#[tokio::test]
+async fn an_early_answer_comes_after_the_whole_body() {
+    let app = TestApp::sqlite().await;
+    app.exec("UPDATE project_keys SET rate_limit_per_minute = 1 WHERE id = 1")
+        .await;
+    app.reload().await;
+    send_event(&app, &small_event()).await;
+
+    let cases = [
+        (
+            "/api/1/store/".to_string(),
+            r#"{"message": "x", "pad": ""#,
+            r#""}"#,
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            "/api/1/envelope/?sentry_key=00000000000000000000000000000000".to_string(),
+            "{}\n{\"type\":\"attachment\"}\n",
+            "\n",
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            "/api/1/item/".to_string(),
+            r#"{"data": {"body": {}}, "pad": ""#,
+            r#""}"#,
+            StatusCode::UNAUTHORIZED,
+        ),
+        (
+            store_uri(),
+            r#"{"message": "x", "pad": ""#,
+            r#""}"#,
+            StatusCode::TOO_MANY_REQUESTS,
+        ),
+    ];
+    for (uri, first, last, status) in cases {
+        let (body, read) = counted_body(first, last);
+        let answer = app
+            .send(
+                Request::post(&uri)
+                    .header("content-type", "text/plain")
+                    .body(body)
+                    .unwrap(),
+            )
+            .await;
+        assert_eq!(answer.status, status, "{uri}: {}", answer.json);
+        assert_eq!(
+            read.load(Ordering::SeqCst),
+            8,
+            "{uri}: the server answered before it read the whole body"
+        );
+    }
 }
 
 // ---- Rate limits ----

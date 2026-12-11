@@ -1,12 +1,14 @@
 //! The PII scrubber. It runs after the normalization and before the write.
 //! `docs/event-model.md`, "PII rules", gives the default rules.
 //!
-//! The extra rules of a project are in `projects.scrub_rules`, a JSON array.
-//! Each item is one of these:
+//! The extra rules of a project are in `projects.scrub_rules`. The Laravel
+//! app writes a JSON array of lowercase key words, for example
+//! `["iban","phone"]`. A key whose lowercase name contains one of the words
+//! gets `[Filtered]`, as in default rule 3.
 //!
-//! - `{"type": "key", "value": "iban"}`: a key whose lowercase name contains
-//!   the word gets `[Filtered]`, as in default rule 3. A plain string item is
-//!   the same rule.
+//! The scrubber also reads two object items:
+//!
+//! - `{"type": "key", "value": "iban"}`: the same as the word `"iban"`.
 //! - `{"type": "pattern", "value": "ACC-[0-9]+"}`: each match of the regular
 //!   expression in a string gets `[Filtered]`, in the places of default
 //!   rule 4.
@@ -491,6 +493,22 @@ mod tests {
         let scrubbed = serde_json::to_value(Scrubber::new(false, Some(&rules)).scrub(raw)).unwrap();
         assert_eq!(scrubbed["extra"]["iban_code"], FILTERED);
         assert_eq!(scrubbed["extra"]["password"], "p");
+    }
+
+    #[test]
+    fn the_app_shape_is_a_list_of_key_words() {
+        // `projects.scrub_rules` as the Laravel app writes it.
+        let rules: Value = serde_json::from_str(r#"["iban","phone"]"#).unwrap();
+        let raw = event(json!({
+            "extra": {"IBAN": "DE00", "user": {"phone_number": "555-0100"}, "plan": "pro"},
+            "request": {"data": {"mobile_phone": "555-0101"}},
+        }));
+
+        let scrubbed = serde_json::to_value(Scrubber::new(true, Some(&rules)).scrub(raw)).unwrap();
+        assert_eq!(scrubbed["extra"]["IBAN"], FILTERED);
+        assert_eq!(scrubbed["extra"]["user"]["phone_number"], FILTERED);
+        assert_eq!(scrubbed["extra"]["plan"], "pro");
+        assert_eq!(scrubbed["request"]["data"]["mobile_phone"], FILTERED);
     }
 
     #[test]

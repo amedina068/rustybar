@@ -284,6 +284,14 @@ jobs:
           touch /tmp/ci.sqlite
           php artisan migrate --force --no-interaction
 
+      # The Rust tests load ingest/testdata/schema. The SQLite file must be
+      # the schema that the migrations make.
+      - name: Check the schema of the Rust tests
+        if: matrix.db == 'sqlite'
+        run: |
+          ingest/testdata/schema/dump.sh /tmp/ci.sqlite
+          git diff --exit-code ingest/testdata/schema/sqlite.sql
+
       - name: Start the ingest and read /healthz
         working-directory: ingest
         run: |
@@ -318,8 +326,15 @@ jobs:
           target: app
           platforms: linux/amd64
           push: false
+          load: true
+          tags: rustybar:ci
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      # The ingest routes through NGINX: large bodies get 401, 403, 413 and
+      # 429, never 502.
+      - name: Test the ingest routes through NGINX
+        run: ingest/scripts/test-image.sh rustybar:ci
 
       - name: Build the Rust stage (arm64, no QEMU)
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
