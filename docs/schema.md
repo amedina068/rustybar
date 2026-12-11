@@ -1,0 +1,243 @@
+# The database contract between Laravel and the Rust ingest
+
+This document lists each table that the Rust ingest (`ingest/`) reads or writes. It is the contract between the two processes. `tests/Feature/Database/SchemaDocumentTest.php` compares each table here with the database on SQLite and on Postgres. If a column, a type, or a null rule is different, the test fails.
+
+## Rules for both processes
+
+- Laravel owns the schema. Each change to a table is a Laravel migration. Rust never runs DDL.
+- At start, Rust checks that the `migrations` table has a row for `EXPECTED_MIGRATION` (`ingest/crates/ingest-db/src/schema.rs`). That name is the last migration file. If a migration changes a table in this document, set `EXPECTED_MIGRATION` to its name.
+- Rust reads the same `DB_*` variables as Laravel: `DB_CONNECTION` (`sqlite` or `pgsql`), `DB_DATABASE`, `DB_HOST`, `DB_PORT`, `DB_USERNAME`, `DB_PASSWORD`, and `DB_SEARCH_PATH` (Postgres, default `public`).
+- SQLite: both processes use WAL mode, a busy timeout of 5 seconds, and foreign keys on.
+- Postgres 17 is the second database. MySQL is not supported.
+
+## Value formats
+
+| Kind | SQLite | Postgres |
+|---|---|---|
+| Id | `integer`. Rust reads and writes `i64`. | `bigint` (`integer` in `migrations`) |
+| Time | Text in UTC with the format `YYYY-MM-DD HH:MM:SS`, for example `2026-12-11 10:00:00`. No `T`, no fraction, no zone. Laravel writes this format, and Rust must write the same format, so text comparison and `ORDER BY` work. | `timestamp(0) without time zone`, in UTC |
+| Boolean | `0` or `1` | `boolean` |
+| UUID | Lowercase text with hyphens, 36 characters, for example `0f8fad5b-d9cb-469f-a165-70867728950e` | `uuid` |
+| JSON | Text | `json` |
+| Binary | `blob` | `bytea` |
+
+SQLite does not check the length of a `varchar`. Postgres does. Rust must cut each string to the length in the Postgres type before it writes. Count the length in characters, not in bytes.
+
+## Who writes what
+
+"Writer" names the process that writes the column. "Laravel, Rust" means that both processes write the column. The notes say when.
+
+Rust writes `events`, `event_tags`, `issue_hourly_counts`, and `issue_signals`. Rust inserts `issues`, `releases`, and `environments`, and updates the counters of `issues`. Laravel writes everything else, and the state columns of `issues`. Laravel also deletes old rows of `events` (retention), and deletes projects and their rows.
+
+## Tables
+
+### `migrations`
+
+Laravel writes this table when it runs a migration. Rust reads it one time, at start.
+
+| Column | SQLite | Postgres | Null | Writer | Notes |
+|---|---|---|---|---|---|
+| `id` | `integer` | `integer` | no | Laravel | |
+| `migration` | `varchar` | `character varying(255)` | no | Laravel | Rust looks for the row `migration = EXPECTED_MIGRATION`. |
+| `batch` | `integer` | `integer` | no | Laravel | |
+
+### `projects`
+
+Rust reads the projects into a memory cache. The cache reloads when `MAX(updated_at)` changes. Rust checks every 5 seconds. The id of a project is the project id in the Sentry DSN (`https://<public_key>@<host>/<id>`).
+
+| Column | SQLite | Postgres | Null | Writer | Notes |
+|---|---|---|---|---|---|
+| `id` | `integer` | `bigint` | no | Laravel | Rust reads it. |
+| `organization_id` | `integer` | `bigint` | no | Laravel | |
+| `team_id` | `integer` | `bigint` | yes | Laravel | |
+| `name` | `varchar` | `character varying(255)` | no | Laravel | |
+| `slug` | `varchar` | `character varying(255)` | no | Laravel | Unique in an organization. |
+| `platform` | `varchar` | `character varying(32)` | yes | Laravel | |
+| `grouping_version` | `integer` | `smallint` | no | Laravel | Rust reads it. The version of the grouping rules for new issues. Default `1`. |
+| `scrub_defaults` | `tinyint(1)` | `boolean` | no | Laravel | Rust reads it. When true, Rust applies the default PII rules. Default true. |
+| `scrub_rules` | `text` | `json` | yes | Laravel | Rust reads it. The extra PII rules of the project, as a JSON array. M1 defines the shape. |
+| `rate_limit_per_minute` | `integer` | `integer` | yes | Laravel | Rust reads it. The events that the project accepts each minute. Null means no project limit. |
+| `event_retention_days` | `integer` | `smallint` | no | Laravel | The retention job of Laravel reads it. Default `90`. |
+| `created_at` | `datetime` | `timestamp(0) without time zone` | yes | Laravel | |
+| `updated_at` | `datetime` | `timestamp(0) without time zone` | yes | Laravel | Rust reads it to reload the cache. |
+
+### `project_keys`
+
+A Sentry public key (`kind = sentry`) or a Rollbar access token (`kind = rollbar`). Rust reads the keys into a memory cache. The cache reloads when `COUNT(*)` or `MAX(updated_at)` changes. Rust checks every 5 seconds. To turn off a key, Laravel sets `is_active` to false. A delete of a project deletes its keys, and the count changes.
+
+| Column | SQLite | Postgres | Null | Writer | Notes |
+|---|---|---|---|---|---|
+| `id` | `integer` | `bigint` | no | Laravel | |
+| `project_id` | `integer` | `bigint` | no | Laravel | Rust reads it. |
+| `name` | `varchar` | `character varying(100)` | no | Laravel | |
+| `kind` | `varchar` | `character varying(20)` | no | Laravel | Rust reads it. `sentry` or `rollbar`. A Sentry key opens only the Sentry routes. A Rollbar token opens only `/api/1/item/`. |
+| `public_key` | `varchar` | `character varying(64)` | no | Laravel | Rust reads it. Unique. A Sentry key is 32 lowercase hex characters. A Rollbar token is 32 lowercase hex characters. |
+| `scope` | `varchar` | `character varying(32)` | yes | Laravel | Rust reads it. For a Rollbar token: `post_server_item` or `post_client_item`. Null for a Sentry key. |
+| `is_active` | `tinyint(1)` | `boolean` | no | Laravel | Rust reads it. Rust refuses a key that is not active, with `403`. |
+| `rate_limit_per_minute` | `integer` | `integer` | yes | Laravel | Rust reads it. Null means no key limit. |
+| `last_used_at` | `datetime` | `timestamp(0) without time zone` | yes | Rust | Rust writes it at most one time each minute for each key. Rust must not change `updated_at` when it writes this column. |
+| `created_at` | `datetime` | `timestamp(0) without time zone` | yes | Laravel | |
+| `updated_at` | `datetime` | `timestamp(0) without time zone` | yes | Laravel | Rust reads it to reload the cache. |
+
+### `issues`
+
+One row for each group of events. Rust inserts the row for a new fingerprint and updates the counters. Laravel changes the state when a user acts.
+
+On a new event for an existing issue, Rust sets `last_seen`, adds 1 to `times_seen`, sets `last_release` when the event has a release, and sets `updated_at`.
+
+Regression: when `status = 'resolved'`, a new event is a regression in these two cases:
+
+- `resolved_in_release` is null.
+- `resolved_in_release` is set, the event has a release, and the release is not equal to `resolved_in_release`.
+
+On a regression, Rust sets `status = 'unresolved'`, `resolved_at = NULL`, `is_regression = true`, and `regressed_at`, in the same transaction as the event. Then it writes one `issue_signals` row with `kind = 'regression'`. This is the only change of `status` that Rust makes. A muted issue (`status = 'muted'`) gets its events and counters, but no state change from Rust.
+
+| Column | SQLite | Postgres | Null | Writer | Notes |
+|---|---|---|---|---|---|
+| `id` | `integer` | `bigint` | no | Rust | |
+| `project_id` | `integer` | `bigint` | no | Rust | |
+| `fingerprint` | `varchar` | `character varying(64)` | no | Rust | The SHA-256 of the grouping input, as 64 lowercase hex characters. Unique in a project. |
+| `secondary_hash` | `varchar` | `character varying(64)` | yes | Rust | The SHA-256 of all the frames. An event that matches the fingerprint or the secondary hash joins the issue. |
+| `grouping_version` | `integer` | `smallint` | no | Rust | The `projects.grouping_version` at insert. |
+| `title` | `varchar` | `character varying(1024)` | no | Rust | Set at insert. For an exception: `Type: message`. |
+| `culprit` | `varchar` | `character varying(1024)` | yes | Rust | Set at insert. The function or the route of the top in-app frame. |
+| `level` | `varchar` | `character varying(16)` | no | Rust | Set at insert. `fatal`, `error`, `warning`, `info`, or `debug`. Rust maps the Rollbar level `critical` to `fatal`. |
+| `platform` | `varchar` | `character varying(32)` | yes | Rust | Set at insert. The Sentry platform, for example `php` or `javascript`. |
+| `status` | `varchar` | `character varying(20)` | no | Laravel, Rust | `unresolved`, `resolved`, or `muted`. Default `unresolved`. Rust writes only the regression change. |
+| `is_regression` | `tinyint(1)` | `boolean` | no | Laravel, Rust | Rust sets true on a regression. Laravel sets false when a user resolves the issue. |
+| `regressed_at` | `datetime` | `timestamp(0) without time zone` | yes | Rust | The time of the last regression. |
+| `resolved_at` | `datetime` | `timestamp(0) without time zone` | yes | Laravel, Rust | Laravel sets it on resolve. Rust sets null on a regression. |
+| `resolved_in_release` | `varchar` | `character varying(200)` | yes | Laravel | Rust reads it for the regression rule. "Resolve in next release" sets it to the latest release of the issue. |
+| `muted_until` | `datetime` | `timestamp(0) without time zone` | yes | Laravel | |
+| `assigned_user_id` | `integer` | `bigint` | yes | Laravel | |
+| `first_seen` | `datetime` | `timestamp(0) without time zone` | no | Rust | Set at insert. |
+| `last_seen` | `datetime` | `timestamp(0) without time zone` | no | Rust | |
+| `times_seen` | `integer` | `bigint` | no | Rust | The count of events. Default `0`. |
+| `users_seen` | `integer` | `integer` | no | Rust | The count of distinct users. Default `0`. M1 defines how Rust counts them. |
+| `first_release` | `varchar` | `character varying(200)` | yes | Rust | Set at insert. |
+| `last_release` | `varchar` | `character varying(200)` | yes | Rust | |
+| `created_at` | `datetime` | `timestamp(0) without time zone` | yes | Rust | Set at insert. |
+| `updated_at` | `datetime` | `timestamp(0) without time zone` | yes | Laravel, Rust | Each process sets it when it changes the row. |
+
+### `events`
+
+One row for each accepted event. Only Rust inserts. The retention job of Laravel deletes old rows in batches of 5,000.
+
+| Column | SQLite | Postgres | Null | Writer | Notes |
+|---|---|---|---|---|---|
+| `id` | `integer` | `bigint` | no | Rust | |
+| `project_id` | `integer` | `bigint` | no | Rust | |
+| `issue_id` | `integer` | `bigint` | no | Rust | |
+| `event_id` | `varchar` | `uuid` | no | Rust | Unique in a project. Sentry sends 32 hex characters: Rust adds the hyphens. A Rollbar `uuid` is already in this format. A repeated id is a duplicate, and Rust drops the event. |
+| `received_at` | `datetime` | `timestamp(0) without time zone` | no | Rust | The time when the server accepted the event. |
+| `occurred_at` | `datetime` | `timestamp(0) without time zone` | yes | Rust | The time that the SDK sent in the event. |
+| `environment` | `varchar` | `character varying(64)` | yes | Rust | |
+| `release` | `varchar` | `character varying(200)` | yes | Rust | |
+| `level` | `varchar` | `character varying(16)` | no | Rust | The same values as `issues.level`. |
+| `platform` | `varchar` | `character varying(32)` | yes | Rust | |
+| `user_id` | `varchar` | `character varying(128)` | yes | Rust | The id of the user in the app that sent the event (Sentry `user.id`, Rollbar `person.id`). It is not a rustybar user. |
+| `payload` | `blob` | `bytea` | no | Rust | The normalized event after the PII scrubber, as JSON compressed with zstd. |
+| `payload_size` | `integer` | `integer` | no | Rust | The size of the JSON before compression, in bytes. |
+
+### `event_tags`
+
+One row for each tag of an event. `project_id` and `issue_id` are copies of the event columns, so a tag search needs no join. The foreign key on `event_id` deletes the tags with the event.
+
+| Column | SQLite | Postgres | Null | Writer | Notes |
+|---|---|---|---|---|---|
+| `id` | `integer` | `bigint` | no | Rust | |
+| `event_id` | `integer` | `bigint` | no | Rust | `events.id`, not the UUID. |
+| `project_id` | `integer` | `bigint` | no | Rust | |
+| `issue_id` | `integer` | `bigint` | no | Rust | |
+| `key` | `varchar` | `character varying(64)` | no | Rust | |
+| `value` | `varchar` | `character varying(200)` | no | Rust | |
+
+### `issue_hourly_counts`
+
+One row for each issue and each hour. The primary key is `(issue_id, hour)`. The rows stay when the retention job deletes the events. Rust adds to a row with this SQL, on SQLite and on Postgres:
+
+```sql
+INSERT INTO issue_hourly_counts (issue_id, project_id, hour, count) VALUES (?, ?, ?, ?)
+ON CONFLICT (issue_id, hour) DO UPDATE SET count = issue_hourly_counts.count + excluded.count
+```
+
+| Column | SQLite | Postgres | Null | Writer | Notes |
+|---|---|---|---|---|---|
+| `issue_id` | `integer` | `bigint` | no | Rust | |
+| `project_id` | `integer` | `bigint` | no | Rust | |
+| `hour` | `datetime` | `timestamp(0) without time zone` | no | Rust | The start of the hour in UTC, for example `2026-12-11 10:00:00`. |
+| `count` | `integer` | `integer` | no | Rust | Default `0`. |
+
+### `issue_signals`
+
+The outbox from Rust to the Laravel alert dispatcher. Rust inserts a row. Laravel reads the rows with `processed_at IS NULL` in `id` order, sends the notifications, and sets `processed_at`.
+
+Rust writes a signal in these cases:
+
+- `new_issue`: Rust inserted a new issue.
+- `regression`: see the regression rule of `issues`.
+- `threshold`: an active `alert_rules` row with `trigger = 'threshold'` matches. Rust writes at most one threshold signal for each rule and each issue in each window. Laravel applies `cooldown_minutes`.
+
+Laravel decides if a signal sends a notification, for example not for a muted issue.
+
+| Column | SQLite | Postgres | Null | Writer | Notes |
+|---|---|---|---|---|---|
+| `id` | `integer` | `bigint` | no | Rust | |
+| `project_id` | `integer` | `bigint` | no | Rust | |
+| `issue_id` | `integer` | `bigint` | no | Rust | |
+| `kind` | `varchar` | `character varying(32)` | no | Rust | `new_issue`, `regression`, or `threshold`. |
+| `event_id` | `varchar` | `uuid` | yes | Rust | The event that made the signal. |
+| `alert_rule_id` | `integer` | `bigint` | yes | Rust | Set only for `threshold`. |
+| `data` | `text` | `json` | yes | Rust | For `threshold`: `{"count": 120, "window_minutes": 60}`. |
+| `created_at` | `datetime` | `timestamp(0) without time zone` | no | Rust | |
+| `processed_at` | `datetime` | `timestamp(0) without time zone` | yes | Laravel | |
+| `attempts` | `integer` | `smallint` | no | Laravel | The send attempts of the dispatcher. Default `0`. |
+
+### `releases`
+
+Rust inserts a row for each new release that an event names, with `ON CONFLICT (project_id, version) DO NOTHING`. Laravel can add a release from the deploy API.
+
+| Column | SQLite | Postgres | Null | Writer | Notes |
+|---|---|---|---|---|---|
+| `id` | `integer` | `bigint` | no | Laravel, Rust | |
+| `project_id` | `integer` | `bigint` | no | Laravel, Rust | |
+| `version` | `varchar` | `character varying(200)` | no | Laravel, Rust | Unique in a project. |
+| `released_at` | `datetime` | `timestamp(0) without time zone` | yes | Laravel | The deploy time, from the deploy API. |
+| `created_at` | `datetime` | `timestamp(0) without time zone` | yes | Laravel, Rust | |
+| `updated_at` | `datetime` | `timestamp(0) without time zone` | yes | Laravel, Rust | |
+
+### `environments`
+
+Rust inserts a row for each new environment that an event names, with `ON CONFLICT (project_id, name) DO NOTHING`. Laravel can hide an environment.
+
+| Column | SQLite | Postgres | Null | Writer | Notes |
+|---|---|---|---|---|---|
+| `id` | `integer` | `bigint` | no | Rust | |
+| `project_id` | `integer` | `bigint` | no | Rust | |
+| `name` | `varchar` | `character varying(64)` | no | Rust | Unique in a project. |
+| `is_hidden` | `tinyint(1)` | `boolean` | no | Laravel | Default false. |
+| `created_at` | `datetime` | `timestamp(0) without time zone` | yes | Rust | |
+| `updated_at` | `datetime` | `timestamp(0) without time zone` | yes | Laravel, Rust | |
+
+### `alert_rules`
+
+Rust reads the active threshold rules into a memory cache. The cache reloads when `COUNT(*)` or `MAX(updated_at)` changes. Rust checks every 5 seconds. The rules with `trigger` `new_issue` and `regression` need no Rust code: Laravel matches them to the signals.
+
+| Column | SQLite | Postgres | Null | Writer | Notes |
+|---|---|---|---|---|---|
+| `id` | `integer` | `bigint` | no | Laravel | Rust reads it. |
+| `project_id` | `integer` | `bigint` | no | Laravel | Rust reads it. |
+| `name` | `varchar` | `character varying(255)` | no | Laravel | |
+| `trigger` | `varchar` | `character varying(32)` | no | Laravel | Rust reads it. `new_issue`, `regression`, or `threshold`. |
+| `threshold_count` | `integer` | `integer` | yes | Laravel | Rust reads it. Set for `threshold`. |
+| `threshold_window_minutes` | `integer` | `integer` | yes | Laravel | Rust reads it. Set for `threshold`. |
+| `environment` | `varchar` | `character varying(64)` | yes | Laravel | Rust reads it. When set, only the events of this environment count. |
+| `cooldown_minutes` | `integer` | `integer` | no | Laravel | Default `60`. |
+| `is_active` | `tinyint(1)` | `boolean` | no | Laravel | Rust reads it. Default true. |
+| `last_fired_at` | `datetime` | `timestamp(0) without time zone` | yes | Laravel | The dispatcher sets it when it sends a notification. |
+| `created_at` | `datetime` | `timestamp(0) without time zone` | yes | Laravel | |
+| `updated_at` | `datetime` | `timestamp(0) without time zone` | yes | Laravel | Rust reads it to reload the cache. |
+
+## Tables that only Laravel uses
+
+Rust does not read or write these tables: `users`, `organizations`, `organization_user`, `teams`, `team_user`, `notification_channels`, `alert_rule_channel`, `issue_comments`, `issue_activity`, and the Laravel tables (`sessions`, `cache`, `jobs`, `passkeys`, and the others). The migrations in `database/migrations` describe them.

@@ -17,6 +17,9 @@ return new class extends Migration
             $table->string('email')->unique();
             $table->timestamp('email_verified_at')->nullable();
             $table->string('password');
+            // The owner of this instance. The install command and the setup
+            // page create the first owner.
+            $table->boolean('is_owner')->default(false);
             $table->rememberToken();
             $table->timestamps();
         });
