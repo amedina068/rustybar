@@ -23,7 +23,8 @@
 #   RUSTYBAR_CONTAINER      The container name. Default: rustybar
 #   RUSTYBAR_VOLUME         The volume name. Default: rustybar
 #   RUSTYBAR_HTTP_PORT      The HTTP port for localhost. Default: 8080
-#   RUSTYBAR_LOG_FILE       The log file. Default: /tmp/rustybar-install.log
+#   RUSTYBAR_LOG_FILE       The log file. Default: a new file with a random
+#                           name in ${XDG_STATE_HOME:-~/.local/state}/rustybar
 #   RUSTYBAR_WAIT_SECONDS   The time limit for the first start. Default: 300
 #
 # You can run the script again. It replaces the container and keeps the volume.
@@ -39,7 +40,7 @@ RUSTYBAR_VERSION="${RUSTYBAR_VERSION:-latest}"
 RUSTYBAR_CONTAINER="${RUSTYBAR_CONTAINER:-rustybar}"
 RUSTYBAR_VOLUME="${RUSTYBAR_VOLUME:-rustybar}"
 RUSTYBAR_HTTP_PORT="${RUSTYBAR_HTTP_PORT:-8080}"
-RUSTYBAR_LOG_FILE="${RUSTYBAR_LOG_FILE:-/tmp/rustybar-install.log}"
+RUSTYBAR_LOG_FILE="${RUSTYBAR_LOG_FILE:-}"
 RUSTYBAR_WAIT_SECONDS="${RUSTYBAR_WAIT_SECONDS:-300}"
 RUSTYBAR_ENV_FILE="${RUSTYBAR_ENV_FILE:-}"
 
@@ -91,7 +92,40 @@ elapsed() {
 }
 
 log() {
+    [ -n "$RUSTYBAR_LOG_FILE" ] || return 0
     printf '%s %s\n' "$(date '+%Y-%m-%dT%H:%M:%S')" "$*" >>"$RUSTYBAR_LOG_FILE"
+}
+
+# The container log holds the setup URL. The install log never holds the
+# setup token.
+hide_token() {
+    sed -E 's#(setup\?token=)[A-Za-z0-9]+#\1<hidden>#g'
+}
+
+# Opens the install log with mode 600. Only the user can read it. The
+# default is a new file with a random name in the state folder of the user.
+# The script refuses a log path that is a symbolic link.
+open_log() {
+    umask 077
+
+    if [ -n "$RUSTYBAR_LOG_FILE" ]; then
+        if [ -L "$RUSTYBAR_LOG_FILE" ]; then
+            local path="$RUSTYBAR_LOG_FILE"
+            RUSTYBAR_LOG_FILE=""
+            die "The log file $path is a symbolic link." "Remove the link, or set RUSTYBAR_LOG_FILE to a regular file."
+        fi
+        if { : >"$RUSTYBAR_LOG_FILE"; } 2>/dev/null && chmod 600 "$RUSTYBAR_LOG_FILE" 2>/dev/null; then
+            return
+        fi
+    fi
+
+    local dir="${XDG_STATE_HOME:-${HOME:-}/.local/state}/rustybar"
+    if [ -n "${XDG_STATE_HOME:-${HOME:-}}" ] && mkdir -p "$dir" 2>/dev/null && chmod 700 "$dir" 2>/dev/null \
+        && RUSTYBAR_LOG_FILE="$(mktemp "$dir/install-XXXXXXXX" 2>/dev/null)"; then
+        return
+    fi
+
+    RUSTYBAR_LOG_FILE="$(mktemp "${TMPDIR:-/tmp}/rustybar-install-XXXXXXXX")"
 }
 
 info() {
@@ -109,7 +143,9 @@ die() {
     if [ -n "${2:-}" ]; then
         printf '%sFix:%s   %s\n' "$BOLD" "$RESET" "$2" >&2
     fi
-    printf '%sLog:%s   %s\n' "$DIM" "$RESET" "$RUSTYBAR_LOG_FILE" >&2
+    if [ -n "$RUSTYBAR_LOG_FILE" ]; then
+        printf '%sLog:%s   %s\n' "$DIM" "$RESET" "$RUSTYBAR_LOG_FILE" >&2
+    fi
     log "ERROR $1 ${2:-}"
     exit 1
 }
@@ -176,7 +212,7 @@ Environment variables:
   RUSTYBAR_CONTAINER      Default: rustybar
   RUSTYBAR_VOLUME         Default: rustybar
   RUSTYBAR_HTTP_PORT      The HTTP port for localhost. Default: 8080
-  RUSTYBAR_LOG_FILE       Default: /tmp/rustybar-install.log
+  RUSTYBAR_LOG_FILE       Default: a new file in ~/.local/state/rustybar
   RUSTYBAR_WAIT_SECONDS   Default: 300
 EOF
 }
@@ -360,7 +396,8 @@ check_ports() {
             warn "Port $RUSTYBAR_HTTP_PORT is in use. The script uses port $port."
         fi
         RUSTYBAR_HTTP_PORT="$port"
-        PORTS=("$RUSTYBAR_HTTP_PORT:8080")
+        # Localhost mode listens on the loopback interface of the host only.
+        PORTS=("127.0.0.1:$RUSTYBAR_HTTP_PORT:8080")
         APP_URL="http://localhost:$RUSTYBAR_HTTP_PORT"
         step_done "Port $RUSTYBAR_HTTP_PORT is free"
         return
@@ -452,7 +489,7 @@ wait_until_ready() {
     local deadline=$((SECONDS + RUSTYBAR_WAIT_SECONDS))
     while [ "$SECONDS" -lt "$deadline" ]; do
         if [ "$(docker inspect -f '{{.State.Running}}' "$RUSTYBAR_CONTAINER" 2>/dev/null)" != "true" ]; then
-            docker logs --tail 40 "$RUSTYBAR_CONTAINER" >>"$RUSTYBAR_LOG_FILE" 2>&1 || true
+            docker logs --tail 40 "$RUSTYBAR_CONTAINER" 2>&1 | hide_token >>"$RUSTYBAR_LOG_FILE" || true
             die "The container stopped." "Read the log of the container: docker logs $RUSTYBAR_CONTAINER"
         fi
         if docker exec "$RUSTYBAR_CONTAINER" curl -fsS -o /dev/null http://127.0.0.1:8080/up >/dev/null 2>&1; then
@@ -462,7 +499,7 @@ wait_until_ready() {
         sleep 1
     done
 
-    docker logs --tail 40 "$RUSTYBAR_CONTAINER" >>"$RUSTYBAR_LOG_FILE" 2>&1 || true
+    docker logs --tail 40 "$RUSTYBAR_CONTAINER" 2>&1 | hide_token >>"$RUSTYBAR_LOG_FILE" || true
     die "The app did not answer in $RUSTYBAR_WAIT_SECONDS seconds." "Read the log of the container: docker logs $RUSTYBAR_CONTAINER"
 }
 
@@ -477,8 +514,8 @@ read_setup_url() {
     fi
 
     local output
-    output="$(docker exec "$RUSTYBAR_CONTAINER" php artisan rustybar:setup-url --no-ansi 2>>"$RUSTYBAR_LOG_FILE" || true)"
-    log "rustybar:setup-url: $output"
+    # The setup URL goes to the terminal only, never to the log.
+    output="$(docker exec "$RUSTYBAR_CONTAINER" php artisan rustybar:setup-url --no-ansi 2>/dev/null || true)"
     SETUP_URL="$(printf '%s\n' "$output" | grep -Eo 'https?://[^[:space:]"]+/setup\?token=[A-Za-z0-9]+' | head -n 1 || true)"
 
     if [ -n "$SETUP_URL" ]; then
@@ -517,6 +554,10 @@ summary() {
     if [ "$DOMAIN" != "localhost" ]; then
         lines+=("")
         lines+=("DNS: point $DOMAIN to this server.")
+    else
+        lines+=("")
+        lines+=("The app listens on 127.0.0.1 only. From another computer, use")
+        lines+=("a domain, or an SSH tunnel: ssh -L $RUSTYBAR_HTTP_PORT:127.0.0.1:$RUSTYBAR_HTTP_PORT <server>")
     fi
     lines+=("")
     lines+=("Connect an AI agent:")
@@ -544,9 +585,7 @@ main() {
     # caller captures the output of the command.
     exec 3>&1
     parse_args "$@"
-    if ! { : >"$RUSTYBAR_LOG_FILE"; } 2>/dev/null; then
-        RUSTYBAR_LOG_FILE="$(mktemp)"
-    fi
+    open_log
     INSTALL_STARTED=$(now_ms)
     log "START rustybar install, dry run: $DRY_RUN"
 
