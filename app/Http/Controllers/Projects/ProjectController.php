@@ -42,12 +42,14 @@ class ProjectController extends Controller
             ->whereIn('project_id', $ids)
             ->where('status', IssueStatus::Unresolved->value)
             ->groupBy('project_id')
-            ->pluck(DB::raw('count(*)'), 'project_id');
+            ->selectRaw('project_id, count(*) as aggregate')
+            ->pluck('aggregate', 'project_id');
 
         $lastSeen = DB::table('issues')
             ->whereIn('project_id', $ids)
             ->groupBy('project_id')
-            ->pluck(DB::raw('max(last_seen)'), 'project_id');
+            ->selectRaw('project_id, max(last_seen) as aggregate')
+            ->pluck('aggregate', 'project_id');
 
         $sparklines = $this->sparklines($ids);
 

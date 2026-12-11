@@ -134,7 +134,8 @@ class IssueController extends Controller
         $counts = DB::table('issues')
             ->where('project_id', $project->id)
             ->groupBy('status')
-            ->pluck(DB::raw('count(*)'), 'status');
+            ->selectRaw('status, count(*) as aggregate')
+            ->pluck('aggregate', 'status');
 
         $result = [];
 

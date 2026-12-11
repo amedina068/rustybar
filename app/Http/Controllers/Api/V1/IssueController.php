@@ -121,7 +121,7 @@ class IssueController extends Controller
             }
 
             if (array_key_exists('assignee_id', $input)) {
-                $assignee = $input['assignee_id'] === null ? null : (User::query()->find($input['assignee_id'])
+                $assignee = $input['assignee_id'] === null ? null : (User::query()->find((int) $input['assignee_id'])
                     ?? throw ValidationException::withMessages(['assignee_id' => 'The assignee must be a member of the organization of the project.']));
 
                 app(AssignIssue::class)->handle($issue, $user, $assignee);

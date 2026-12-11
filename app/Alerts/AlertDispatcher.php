@@ -127,7 +127,7 @@ final class AlertDispatcher
                 SendAlertNotification::dispatch($channel->id, $message);
             }
 
-            AlertRule::query()->whereKey($matched->modelKeys())->update(['last_fired_at' => now()]);
+            AlertRule::query()->whereKey($matched->pluck('id')->all())->update(['last_fired_at' => now()]);
         });
 
         return $channels->count();

@@ -40,7 +40,8 @@ final class ReleaseSummary
             ->where('project_id', $project->id)
             ->whereIn('first_release', $versions)
             ->groupBy('first_release')
-            ->pluck(DB::raw('count(*)'), 'first_release');
+            ->selectRaw('first_release, count(*) as aggregate')
+            ->pluck('aggregate', 'first_release');
 
         return $releases->map(function (Release $release) use ($events, $newIssues): array {
             $row = $events[$release->version] ?? null;
