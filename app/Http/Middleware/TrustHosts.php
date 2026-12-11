@@ -25,9 +25,9 @@ class TrustHosts extends Middleware
     public function hosts(): array
     {
         $hosts = [
-            parse_url((string) $this->app['config']->get('app.url'), PHP_URL_HOST),
+            parse_url((string) config('app.url'), PHP_URL_HOST),
             ...self::LOOPBACK,
-            ...(array) $this->app['config']->get('rustybar.trusted_hosts', []),
+            ...(array) config('rustybar.trusted_hosts', []),
         ];
 
         return array_values(array_unique(array_map(

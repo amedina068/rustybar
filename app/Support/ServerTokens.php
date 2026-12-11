@@ -6,6 +6,7 @@ use App\Models\Project;
 use App\Models\ProjectKey;
 use App\Models\User;
 use Illuminate\Support\Facades\Gate;
+use Laravel\Sanctum\Contracts\HasAbilities;
 
 /**
  * Who sees the Rollbar post_server_item token of a project.
@@ -25,6 +26,7 @@ final class ServerTokens
             return false;
         }
 
+        /** @var HasAbilities|null $token A session login has no token. */
         $token = $user->currentAccessToken();
 
         // A session login has no stored token and gets the rights of the user.
