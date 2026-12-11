@@ -168,7 +168,8 @@ class ProjectPagesTest extends TestCase
             ->assertInertia(fn (Assert $page) => $page
                 ->component('projects/Keys')
                 ->where('keys.0.dsn', "http://{$key->public_key}@localhost:8080/{$project->id}")
-                ->where('rollbarEndpoint', 'http://localhost:8080/api/1/item/')
+                ->where('rollbar', ['endpoint' => 'http://localhost:8080/api/1/', 'item_url' => 'http://localhost:8080/api/1/item/'])
+                ->missing('rollbarEndpoint')
                 ->where('can.manage', true));
 
         $this->actingAs($user)->post("/projects/{$project->id}/keys", [

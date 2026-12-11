@@ -96,29 +96,14 @@ class Projects
     }
 
     /**
-     * The values that an SDK needs to send events to the project.
-     *
-     * The Rollbar SDKs take two forms of the URL. rollbar-php, rollbar-laravel
-     * and pyrollbar take the endpoint and add `item/` themselves. rollbar.js
-     * takes the full item URL. So `rollbar.endpoint` ends in `/api/1/`, and
-     * `rollbar.item_url` ends in `/api/1/item/`.
+     * The values that an SDK needs to send events to the project:
+     * `Project::connectionDetails()`, the same object as the REST API.
      *
      * @return array{id: int, name: string, slug: string, dsn: string|null, rollbar: array{endpoint: string, item_url: string, access_token: string|null}}
      */
     public static function sdk(Project $project): array
     {
-        $details = $project->connectionDetails();
-
-        return [
-            'id' => $details['id'],
-            'name' => $details['name'],
-            'slug' => $details['slug'],
-            'dsn' => $details['dsn'],
-            'rollbar' => [
-                ...self::rollbarUrls(),
-                'access_token' => $details['rollbar_access_token'],
-            ],
-        ];
+        return $project->connectionDetails();
     }
 
     /**
@@ -126,9 +111,7 @@ class Projects
      */
     public static function rollbarUrls(): array
     {
-        $base = rtrim((string) config('app.url'), '/').'/api/1/';
-
-        return ['endpoint' => $base, 'item_url' => $base.'item/'];
+        return Project::rollbarUrls();
     }
 
     /**
