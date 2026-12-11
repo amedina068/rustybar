@@ -56,7 +56,7 @@ Rust reads the projects into a memory cache. The cache reloads when `MAX(updated
 | `grouping_version` | `integer` | `smallint` | no | Laravel | Rust reads it. The version of the grouping rules for new issues. Default `1`. |
 | `scrub_defaults` | `tinyint(1)` | `boolean` | no | Laravel | Rust reads it. When true, Rust applies the default PII rules. Default true. |
 | `scrub_rules` | `text` | `json` | yes | Laravel | Rust reads it. The extra PII rules of the project: a JSON array of lowercase key words, for example `["iban","phone"]`. A value under a key that contains one of the words becomes `[Filtered]`, as with PII rule 3. Rust also reads the items `{"type": "key", "value": "iban"}` (the same rule) and `{"type": "pattern", "value": "ACC-[0-9]+"}` (each match of the regular expression, in the places of PII rule 4). Rust ignores an item that it cannot read. |
-| `rate_limit_per_minute` | `integer` | `integer` | yes | Laravel | Rust reads it. The events that the project accepts each minute. Null means no project limit. |
+| `rate_limit_per_minute` | `integer` | `integer` | yes | Laravel | Rust reads it. The events that the project accepts each minute. Null means no project limit. The column has no default. `CreateProject` gives each new project `1000`. |
 | `event_retention_days` | `integer` | `smallint` | no | Laravel | The retention job of Laravel reads it. Default `90`. |
 | `created_at` | `datetime` | `timestamp(0) without time zone` | yes | Laravel | |
 | `updated_at` | `datetime` | `timestamp(0) without time zone` | yes | Laravel | Rust reads it to reload the cache. |

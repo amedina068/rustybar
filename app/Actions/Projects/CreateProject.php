@@ -9,16 +9,23 @@ use App\Models\ProjectKey;
 /**
  * Creates a project with a Sentry key and a Rollbar server token, so an SDK
  * can send events at once.
+ *
+ * A DSN is public by design, so a new project accepts at most 1,000 events
+ * each minute. An admin can change the limit on the settings page. The keys
+ * get no own limit, so a higher project limit applies to every key.
  */
 class CreateProject
 {
+    public const DEFAULT_RATE_LIMIT_PER_MINUTE = 1000;
+
     public function handle(Organization $organization, string $name, ?string $platform = null): Project
     {
-        $project = $organization->projects()->create([
+        $project = $organization->projects()->make([
             'name' => $name,
             'slug' => Project::uniqueSlug($organization->id, $name),
             'platform' => $platform,
         ]);
+        $project->forceFill(['rate_limit_per_minute' => self::DEFAULT_RATE_LIMIT_PER_MINUTE])->save();
 
         $project->keys()->create([
             'name' => 'Default',

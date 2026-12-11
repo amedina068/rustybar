@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Dashboard;
 
+use App\Actions\Projects\CreateProject;
 use App\Models\Environment;
 use App\Models\Event;
 use App\Models\Issue;
@@ -12,6 +13,7 @@ use App\Models\ProjectKey;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Inertia\Testing\AssertableInertia as Assert;
+use Laravel\Sanctum\Sanctum;
 use Tests\Concerns\CreatesWorkspace;
 use Tests\TestCase;
 
@@ -61,6 +63,24 @@ class ProjectPagesTest extends TestCase
         $this->assertSame($organization->id, $project->organization_id);
         $this->assertSame('laravel', $project->platform);
         $this->assertSame(2, $project->keys()->count());
+    }
+
+    public function test_a_new_project_gets_the_default_rate_limit(): void
+    {
+        [$user] = $this->workspace(Organization::ROLE_ADMIN);
+
+        $this->actingAs($user)->post('/projects', ['name' => 'Billing API', 'platform' => 'laravel'])->assertSessionHasNoErrors();
+        Sanctum::actingAs($user, ['projects:write']);
+        $this->postJson('/api/v1/projects', ['name' => 'Worker'])->assertCreated();
+
+        foreach (['Billing API', 'Worker'] as $name) {
+            $project = Project::query()->where('name', $name)->sole();
+            // The DSN is public, so a new project has a limit. Each key has no
+            // own limit, so a higher project limit applies to all the keys.
+            $this->assertSame(CreateProject::DEFAULT_RATE_LIMIT_PER_MINUTE, $project->rate_limit_per_minute);
+            $this->assertSame(1000, $project->rate_limit_per_minute);
+            $this->assertSame([null, null], $project->keys()->orderBy('id')->pluck('rate_limit_per_minute')->all());
+        }
     }
 
     public function test_a_member_cannot_create_a_project(): void
