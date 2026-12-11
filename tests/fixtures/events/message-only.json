@@ -1,0 +1,19 @@
+{
+  "event_id": "c4d5e6f7-a8b9-4c0d-9e1f-2a3b4c5d6e7f",
+  "timestamp": "2026-12-11T10:30:00.000000Z",
+  "received_at": "2026-12-11T10:30:00.150000Z",
+  "platform": "python",
+  "level": "warning",
+  "logger": "billing",
+  "server_name": "billing-1",
+  "release": "billing@3.4.1",
+  "environment": "production",
+  "message": {
+    "formatted": "Retrying charge 3 of 5 for order 1042",
+    "message": "Retrying charge %s of %s for order %s",
+    "params": [3, 5, 1042]
+  },
+  "tags": { "provider": "stripe" },
+  "sdk": { "name": "raven-python", "version": "6.10.0" },
+  "source": { "protocol": "sentry", "endpoint": "store" }
+}

@@ -1,0 +1,119 @@
+{
+  "event_id": "5a4b3c2d-1e0f-4a9b-8c7d-6e5f4a3b2c1d",
+  "timestamp": "2026-12-11T10:20:00.512000Z",
+  "received_at": "2026-12-11T10:20:00.700000Z",
+  "platform": "python",
+  "level": "error",
+  "logger": "django.request",
+  "transaction": "/orders/{order_id}/refund",
+  "server_name": "web-3",
+  "release": "shop-api@4.2.0",
+  "environment": "production",
+  "exception": {
+    "values": [
+      {
+        "type": "KeyError",
+        "value": "'stripe_charge_id'",
+        "mechanism": { "type": "chained", "handled": true, "source": "__context__", "exception_id": 1, "parent_id": 0 },
+        "stacktrace": {
+          "frames": [
+            {
+              "filename": "shop/refunds.py",
+              "abs_path": "/srv/app/shop/refunds.py",
+              "module": "shop.refunds",
+              "function": "charge_id_for",
+              "lineno": 19,
+              "in_app": true,
+              "pre_context": ["def charge_id_for(order):", "    meta = order.payment_meta"],
+              "context_line": "    return meta[\"stripe_charge_id\"]",
+              "post_context": ["", ""],
+              "vars": { "order": "<Order: 1042>", "meta": { "provider": "stripe" } }
+            }
+          ]
+        }
+      },
+      {
+        "type": "RefundError",
+        "value": "Order 1042 has no charge to refund",
+        "module": "shop.refunds",
+        "mechanism": { "type": "django", "handled": false, "exception_id": 0 },
+        "stacktrace": {
+          "frames": [
+            {
+              "filename": "django/core/handlers/base.py",
+              "abs_path": "/usr/local/lib/python3.13/site-packages/django/core/handlers/base.py",
+              "module": "django.core.handlers.base",
+              "function": "_get_response",
+              "lineno": 197,
+              "in_app": false,
+              "context_line": "                response = wrapped_callback(request, *callback_args, **callback_kwargs)"
+            },
+            {
+              "filename": "shop/views.py",
+              "abs_path": "/srv/app/shop/views.py",
+              "module": "shop.views",
+              "function": "refund_order",
+              "lineno": 64,
+              "in_app": true,
+              "context_line": "    refunds.refund(order)",
+              "vars": { "order_id": "1042", "request": "<WSGIRequest: POST '/orders/1042/refund'>" }
+            },
+            {
+              "filename": "shop/refunds.py",
+              "abs_path": "/srv/app/shop/refunds.py",
+              "module": "shop.refunds",
+              "function": "refund",
+              "lineno": 31,
+              "in_app": true,
+              "pre_context": ["    try:", "        charge_id = charge_id_for(order)", "    except KeyError:"],
+              "context_line": "        raise RefundError(f\"Order {order.id} has no charge to refund\")",
+              "post_context": ["    return gateway.refund(charge_id)"],
+              "vars": { "order": "<Order: 1042>" }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "breadcrumbs": [
+    {
+      "timestamp": "2026-12-11T10:20:00.401000Z",
+      "type": "default",
+      "category": "query",
+      "message": "SELECT \"shop_order\".\"id\", \"shop_order\".\"payment_meta\" FROM \"shop_order\" WHERE \"shop_order\".\"id\" = %s",
+      "level": "info",
+      "data": { "db.system": "postgresql" }
+    }
+  ],
+  "user": { "id": "5521", "email": "support@example.com", "ip_address": "198.51.100.40" },
+  "request": {
+    "method": "POST",
+    "url": "https://api.example.com/orders/1042/refund",
+    "headers": {
+      "Content-Type": "application/json",
+      "Host": "api.example.com",
+      "User-Agent": "shop-admin/3.1"
+    },
+    "env": { "SERVER_NAME": "web-3", "SERVER_PORT": "8000" },
+    "data": { "reason": "duplicate" }
+  },
+  "contexts": {
+    "runtime": { "name": "CPython", "version": "3.13.1" },
+    "trace": {
+      "trace_id": "0af7651916cd43dd8448eb211c80319c",
+      "span_id": "b7ad6b7169203331",
+      "parent_span_id": "00f067aa0ba902b7",
+      "op": "http.server",
+      "status": "internal_error"
+    }
+  },
+  "tags": { "url": "/orders/1042/refund", "region": "us-east-1" },
+  "sdk": {
+    "name": "sentry.python.django",
+    "version": "2.47.0",
+    "integrations": ["django", "logging", "stdlib", "excepthook", "dedupe", "atexit", "modules", "argv", "threading"],
+    "packages": [{ "name": "pypi:sentry-sdk", "version": "2.47.0" }]
+  },
+  "modules": { "django": "5.2.9", "sentry-sdk": "2.47.0" },
+  "source": { "protocol": "sentry", "endpoint": "envelope" }
+}
