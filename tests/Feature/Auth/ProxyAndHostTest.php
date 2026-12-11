@@ -74,6 +74,33 @@ class ProxyAndHostTest extends TestCase
         Notification::assertNothingSent();
     }
 
+    public function test_the_page_for_an_unknown_host_tells_the_user_what_to_set(): void
+    {
+        // A user opens the app with the IP address of the server, and
+        // APP_DOMAIN is not set. Production shows the error page, not the
+        // debug page.
+        config(['app.debug' => false]);
+
+        $response = $this->get('http://192.168.1.50:48500/setup');
+
+        $response->assertBadRequest();
+        $response->assertSee('192.168.1.50');
+        $response->assertSee('APP_DOMAIN');
+        $response->assertSee('APP_URL=http://192.168.1.50:48500');
+        $response->assertSee('TRUSTED_HOSTS=192.168.1.50');
+        $response->assertSee('http://localhost:8080');
+    }
+
+    public function test_another_bad_request_does_not_show_the_host_help(): void
+    {
+        config(['app.debug' => false]);
+        Route::get('/_test/bad', fn () => abort(400))->middleware('web');
+
+        $this->get('/_test/bad')
+            ->assertBadRequest()
+            ->assertDontSee('TRUSTED_HOSTS');
+    }
+
     public function test_the_reset_link_uses_app_url_and_not_the_host_of_the_request(): void
     {
         Notification::fake();
