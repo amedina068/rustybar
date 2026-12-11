@@ -3,8 +3,10 @@ import json
 import sqlite3
 import unittest
 import zlib
+from pathlib import Path
 
 from harness import store
+from harness.store import EventView
 
 
 def sentry_like_payload():
@@ -99,6 +101,48 @@ class EventViewTest(unittest.TestCase):
         payload = {"breadcrumbs": [{"category": "fetch", "data": {"url": "/compat-fetch", "method": "GET"}}]}
         event = store.EventView(payload, row={}, tags=[])
         self.assertIn("/compat-fetch", event.breadcrumb_messages()[0])
+
+
+REPO = Path(__file__).resolve().parents[3]
+FIXTURES = REPO / "tests" / "fixtures"
+
+
+@unittest.skipUnless(FIXTURES.is_dir(), "the contract fixtures are not in this checkout")
+class ContractFixturesTest(unittest.TestCase):
+    """EventView reads the normalized events of docs/event-model.md."""
+
+    def view(self, name):
+        payload = json.loads((FIXTURES / "events" / f"{name}.json").read_text())
+        return EventView(payload, row={"user_id": None}, tags=[])
+
+    def test_decodes_the_payload_that_rust_and_php_wrote(self):
+        for name in ("message-only.php.json.gz", "message-only.rust.json.gz"):
+            payload = store.decode_payload((FIXTURES / "payload" / name).read_bytes())
+            self.assertIn("event_id", payload, name)
+
+    def test_reads_a_browser_event(self):
+        event = self.view("js-browser-breadcrumbs")
+        self.assertEqual(event.frames()[-1]["function"], "submitOrder")
+        self.assertTrue(event.frames()[-1]["in_app"])
+        crumbs = event.breadcrumb_messages()
+        self.assertIn("fetch /api/orders", crumbs)
+        self.assertTrue(any(c.startswith("console Order form invalid") for c in crumbs))
+
+    def test_reads_a_rollbar_event_with_telemetry(self):
+        event = self.view("rollbar-js-trace-telemetry")
+        self.assertEqual(event.frames()[-1]["function"], "renderInvoices")
+        self.assertTrue(any("api/invoices" in c for c in event.breadcrumb_messages()))
+        self.assertIsNotNone(event.user_id())
+
+    def test_reads_a_laravel_queue_event(self):
+        event = self.view("php-laravel-queue-job")
+        self.assertIn("InvoiceMailer::send", event.frames()[-1]["function"])
+        self.assertTrue(event.tags())
+
+    def test_reads_the_request_of_a_scrubbed_event(self):
+        event = self.view("pii-scrubbed")
+        self.assertTrue(event.request().get("method"))
+        self.assertIn("[Filtered]", event.text())
 
 
 class DbStoreTest(unittest.TestCase):
