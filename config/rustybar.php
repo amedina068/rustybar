@@ -72,4 +72,22 @@ return [
 
     'trusted_hosts' => array_values(array_filter(array_map('trim', explode(',', (string) env('TRUSTED_HOSTS', ''))))),
 
+    /*
+    |--------------------------------------------------------------------------
+    | The setup token
+    |--------------------------------------------------------------------------
+    |
+    | The setup token is an HMAC of APP_KEY and the random nonce in this file.
+    | `rustybar:setup-url --rotate` writes a new nonce. The Docker image runs
+    | it on each start, so a setup URL from an old log stops working. In the
+    | image, the file is next to the app key in /data/.secrets.
+    |
+    */
+
+    'setup' => [
+        'nonce_file' => env('RUSTYBAR_SETUP_NONCE_FILE', env('APP_KEY_FILE')
+            ? dirname((string) env('APP_KEY_FILE')).'/setup_nonce'
+            : storage_path('app/private/setup_nonce')),
+    ],
+
 ];

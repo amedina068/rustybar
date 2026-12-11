@@ -156,6 +156,20 @@ class DockerRuntimeFilesTest extends TestCase
     }
 
     /**
+     * Each start makes a new setup token before the web server starts. A
+     * setup URL from an old log stops working after a restart.
+     */
+    public function test_the_setup_script_rotates_the_setup_token_on_each_start(): void
+    {
+        $script = self::file('deploy/docker/entrypoint.d/60-rustybar-setup.sh');
+        $rotate = strpos($script, 'php /var/www/html/artisan rustybar:setup-url --rotate');
+
+        $this->assertNotFalse($rotate);
+        // The rotation runs also when RUSTYBAR_PREPARE_ON_START is false.
+        $this->assertLessThan(strpos($script, 'RUSTYBAR_PREPARE_ON_START:-false'), $rotate);
+    }
+
+    /**
      * The Rust stage runs on the build platform and cross-compiles a static
      * musl binary, so a multi-arch build does not run Rust under QEMU.
      */
