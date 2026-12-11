@@ -208,9 +208,16 @@ def make_server(
         def log_message(self, *args) -> None:
             pass
 
-    server = ThreadingHTTPServer(listen, Handler)
-    server.daemon_threads = True
-    return server
+    class Server(ThreadingHTTPServer):
+        daemon_threads = True
+
+        def handle_error(self, request, client_address) -> None:
+            # A client that closes a keep-alive connection is not an error.
+            if isinstance(sys.exc_info()[1], (ConnectionResetError, BrokenPipeError)):
+                return
+            super().handle_error(request, client_address)
+
+    return Server(listen, Handler)
 
 
 def main() -> None:
