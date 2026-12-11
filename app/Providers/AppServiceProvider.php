@@ -3,8 +3,14 @@
 namespace App\Providers;
 
 use Carbon\CarbonImmutable;
+use Dedoc\Scramble\Scramble;
+use Dedoc\Scramble\Support\Generator\OpenApi;
+use Dedoc\Scramble\Support\Generator\SecurityScheme;
+use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Validation\Rules\Password;
 
@@ -24,6 +30,22 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         $this->configureDefaults();
+        $this->configureApi();
+    }
+
+    /**
+     * The REST API allows 300 requests a minute for each user (the
+     * RUSTYBAR_API_RATE_LIMIT setting). The OpenAPI document says that each
+     * API route needs a bearer token.
+     */
+    protected function configureApi(): void
+    {
+        RateLimiter::for('api', fn (Request $request) => Limit::perMinute(max(1, (int) config('rustybar.api.rate_limit')))
+            ->by((string) ($request->user()?->id ?: $request->ip())));
+
+        Scramble::configure()->withDocumentTransformers(
+            fn (OpenApi $openApi) => $openApi->secure(SecurityScheme::http('bearer'))
+        );
     }
 
     /**

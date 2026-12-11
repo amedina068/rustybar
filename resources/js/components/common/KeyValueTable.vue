@@ -27,7 +27,7 @@ function display(value: unknown): string {
         <div
             v-for="([key, value], index) in rows"
             :key="`${key}-${index}`"
-            class="grid gap-x-4 gap-y-0.5 py-1.5 sm:grid-cols-[minmax(8rem,14rem)_1fr]"
+            class="grid gap-x-4 gap-y-0.5 py-1.5 sm:grid-cols-[minmax(7rem,12rem)_minmax(0,1fr)]"
         >
             <dt class="truncate font-mono text-muted-foreground" :title="key">
                 {{ key }}

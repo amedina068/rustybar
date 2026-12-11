@@ -12,7 +12,7 @@ import { accept } from '@/routes/invitations';
 defineOptions({
     layout: {
         title: 'Join an organization',
-        description: 'Open the link from your admin to join.',
+        description: 'rustybar has no public sign-up. An admin sends the link.',
     },
 });
 

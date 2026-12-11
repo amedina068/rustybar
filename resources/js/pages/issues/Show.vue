@@ -107,7 +107,7 @@ function contextTitle(name: string): string {
         trace: 'Trace',
     };
 
-    return titles[name] ?? name;
+    return titles[name] ?? name.charAt(0).toUpperCase() + name.slice(1);
 }
 
 const requestTitle = computed(() => {
@@ -290,7 +290,10 @@ const showMessage = computed(() => !!event.value?.message);
                     this issue. The counts and the chart stay.
                 </div>
 
-                <LaravelPanel v-if="detail.laravel" :laravel="detail.laravel" />
+                <LaravelPanel
+                    v-if="detail.laravel?.kind"
+                    :laravel="detail.laravel"
+                />
 
                 <Panel v-if="showMessage" title="Message">
                     <p
@@ -324,7 +327,7 @@ const showMessage = computed(() => !!event.value?.message);
                 />
 
                 <BreadcrumbTimeline
-                    v-if="event"
+                    v-if="event && detail.breadcrumbs.length"
                     :breadcrumbs="detail.breadcrumbs"
                     :event-time="event.occurred_at ?? event.received_at"
                 />
@@ -406,7 +409,7 @@ const showMessage = computed(() => !!event.value?.message);
                     </div>
                 </Panel>
 
-                <div class="grid gap-6 xl:grid-cols-2">
+                <div class="grid items-start gap-6 2xl:grid-cols-2">
                     <Panel v-if="detail.user" title="User">
                         <KeyValueTable :data="detail.user" />
                     </Panel>

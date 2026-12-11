@@ -1,0 +1,2268 @@
+openapi: 3.1.2
+info:
+  title: rustybar
+  version: 1.0.0
+  description: |-
+    The rustybar API reads the projects, issues, events and releases of one rustybar instance, and changes the state of issues. Each instance has its own URL.
+
+    Send a Sanctum API token as a bearer token: `Authorization: Bearer <token>`. Make the token with `php artisan rustybar:token:create`. A token can have a list of abilities: `projects:read`, `projects:write`, `issues:read`, `issues:write` and `releases:read`. A token with no list of abilities can call each route. A route that needs an ability that the token does not have answers 403.
+
+    Each request sees only the projects of the organizations of the token user. A project or an issue of another organization answers 404.
+
+    Some lists use cursor pagination. Send `per_page` (1 to 100, default 25) and the `cursor` from `meta.next_cursor` of the previous page.
+
+    Errors use the HTTP status code and a JSON body with `message`. A 422 response also has `errors`, with the messages for each field. Each user can send 300 requests a minute (the `RUSTYBAR_API_RATE_LIMIT` setting). A request over the limit gets 429 with a `Retry-After` header.
+
+    Times are UTC, in the format `2026-12-11T10:00:00Z`.
+servers:
+  -
+    url: 'https://rustybar.example.com/api/v1'
+    description: 'This instance'
+tags:
+  -
+    name: Projects
+    description: 'A project receives the errors of one app. Each project has a Sentry DSN and Rollbar access tokens.'
+  -
+    name: Issues
+    description: 'An issue is a group of events with the same fingerprint. Resolve, mute, assign and comment on issues.'
+  -
+    name: Events
+    description: 'An event is one error or message that an SDK sent. The retention job deletes old events. The issues stay.'
+  -
+    name: Releases
+    description: 'A release is a version of your app. rustybar adds a release when an event names a new version.'
+security:
+  -
+    http: []
+paths:
+  /projects:
+    get:
+      operationId: v1.projects.index
+      description: |-
+        Returns the projects of each organization of the token user, by name.
+        This list has no pagination.
+      summary: 'List projects'
+      tags:
+        - Projects
+      responses:
+        200:
+          description: ''
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: integer
+                        organization_id:
+                          type: integer
+                        name:
+                          type: string
+                        slug:
+                          type: string
+                        platform:
+                          type:
+                            - string
+                            - 'null'
+                        event_retention_days:
+                          type: integer
+                        rate_limit_per_minute:
+                          type:
+                            - integer
+                            - 'null'
+                        grouping_version:
+                          type: integer
+                        created_at:
+                          type:
+                            - string
+                            - 'null'
+                      required:
+                        - id
+                        - organization_id
+                        - name
+                        - slug
+                        - platform
+                        - event_retention_days
+                        - rate_limit_per_minute
+                        - grouping_version
+                        - created_at
+                required:
+                  - data
+        429:
+          description: 'Too many requests'
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                    description: 'Error overview.'
+                required:
+                  - message
+          headers:
+            Retry-After:
+              description: 'The number of seconds to wait before you send the request again.'
+              schema:
+                type: integer
+        401:
+          $ref: '#/components/responses/AuthenticationException'
+        403:
+          $ref: '#/components/responses/AuthorizationException'
+    post:
+      operationId: v1.projects.store
+      description: |-
+        Creates a project in the organization of the token user, with a Sentry
+        key and a Rollbar server token. Only an admin or an owner can create a
+        project.
+      summary: 'Create a project'
+      tags:
+        - Projects
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  maxLength: 255.0
+                platform:
+                  type:
+                    - string
+                    - 'null'
+                  enum:
+                    - laravel
+                    - php
+                    - javascript
+                    - vue
+                    - react
+                    - node
+                    - python
+                    - other
+                    - null
+              required:
+                - name
+      responses:
+        201:
+          description: ''
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: {  }
+                required:
+                  - data
+        429:
+          description: 'Too many requests'
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                    description: 'Error overview.'
+                required:
+                  - message
+          headers:
+            Retry-After:
+              description: 'The number of seconds to wait before you send the request again.'
+              schema:
+                type: integer
+        422:
+          $ref: '#/components/responses/ValidationException'
+        401:
+          $ref: '#/components/responses/AuthenticationException'
+        403:
+          $ref: '#/components/responses/AuthorizationException'
+  '/projects/{project}':
+    get:
+      operationId: v1.projects.show
+      description: |-
+        Returns the project with the values that an SDK needs: the Sentry DSN,
+        the Rollbar endpoint and the Rollbar server token.
+      summary: 'Get a project'
+      tags:
+        - Projects
+      parameters:
+        -
+          name: project
+          in: path
+          required: true
+          description: 'The project ID'
+          schema:
+            type: integer
+      responses:
+        200:
+          description: ''
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: {  }
+                required:
+                  - data
+        429:
+          description: 'Too many requests'
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                    description: 'Error overview.'
+                required:
+                  - message
+          headers:
+            Retry-After:
+              description: 'The number of seconds to wait before you send the request again.'
+              schema:
+                type: integer
+        404:
+          $ref: '#/components/responses/ModelNotFoundException'
+        401:
+          $ref: '#/components/responses/AuthenticationException'
+        403:
+          $ref: '#/components/responses/AuthorizationException'
+    patch:
+      operationId: v1.projects.update
+      description: |-
+        Changes the name, the platform, the event retention or the rate limit.
+        Send only the fields to change. Only an admin or an owner can do this.
+      summary: 'Update a project'
+      tags:
+        - Projects
+      parameters:
+        -
+          name: project
+          in: path
+          required: true
+          description: 'The project ID'
+          schema:
+            type: integer
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  maxLength: 255.0
+                platform:
+                  type:
+                    - string
+                    - 'null'
+                  enum:
+                    - laravel
+                    - php
+                    - javascript
+                    - vue
+                    - react
+                    - node
+                    - python
+                    - other
+                    - null
+                event_retention_days:
+                  type: integer
+                  minimum: 1.0
+                  maximum: 3650.0
+                rate_limit_per_minute:
+                  type:
+                    - integer
+                    - 'null'
+                  minimum: 1.0
+                  maximum: 1000000.0
+      responses:
+        200:
+          description: ''
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                      organization_id:
+                        type: integer
+                      name:
+                        type: string
+                      slug:
+                        type: string
+                      platform:
+                        type:
+                          - string
+                          - 'null'
+                      event_retention_days:
+                        type: integer
+                      rate_limit_per_minute:
+                        type:
+                          - integer
+                          - 'null'
+                      grouping_version:
+                        type: integer
+                      created_at:
+                        type:
+                          - string
+                          - 'null'
+                    required:
+                      - id
+                      - organization_id
+                      - name
+                      - slug
+                      - platform
+                      - event_retention_days
+                      - rate_limit_per_minute
+                      - grouping_version
+                      - created_at
+                required:
+                  - data
+        429:
+          description: 'Too many requests'
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                    description: 'Error overview.'
+                required:
+                  - message
+          headers:
+            Retry-After:
+              description: 'The number of seconds to wait before you send the request again.'
+              schema:
+                type: integer
+        422:
+          $ref: '#/components/responses/ValidationException'
+        404:
+          $ref: '#/components/responses/ModelNotFoundException'
+        401:
+          $ref: '#/components/responses/AuthenticationException'
+        403:
+          $ref: '#/components/responses/AuthorizationException'
+  '/projects/{project}/issues':
+    get:
+      operationId: v1.projects.issues.index
+      description: |-
+        Returns the issues of a project. The filters are the same as on the
+        dashboard. With no `status`, the list has the unresolved issues. The
+        order is descending. The list uses cursor pagination.
+      summary: 'List issues'
+      tags:
+        - Issues
+      parameters:
+        -
+          name: project
+          in: path
+          required: true
+          description: 'The project ID'
+          schema:
+            type: integer
+        -
+          name: status
+          in: query
+          description: 'unresolved, resolved, muted or all.'
+          schema:
+            type: string
+            default: unresolved
+        -
+          name: level
+          in: query
+          description: 'One level: fatal, error, warning, info or debug.'
+          schema:
+            type: string
+        -
+          name: environment
+          in: query
+          description: 'Only the issues with an event in this environment.'
+          schema:
+            type: string
+        -
+          name: release
+          in: query
+          description: 'Only the issues with an event in this release.'
+          schema:
+            type: string
+        -
+          name: query
+          in: query
+          description: 'Text in the title or the culprit. The case does not matter.'
+          schema:
+            type: string
+        -
+          name: sort
+          in: query
+          description: 'last_seen, first_seen, events or users.'
+          schema:
+            type: string
+            default: last_seen
+        -
+          name: per_page
+          in: query
+          description: 'From 1 to 100.'
+          schema:
+            type: integer
+            default: 25
+        -
+          name: cursor
+          in: query
+          description: 'The `meta.next_cursor` value of the previous page.'
+          schema:
+            type: string
+      responses:
+        200:
+          description: ''
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: integer
+                        project_id:
+                          type: integer
+                        title:
+                          type: string
+                        culprit:
+                          type:
+                            - string
+                            - 'null'
+                        level:
+                          type: string
+                          enum:
+                            - fatal
+                            - error
+                            - warning
+                            - info
+                            - debug
+                        platform:
+                          type:
+                            - string
+                            - 'null'
+                        status:
+                          type: string
+                          enum:
+                            - unresolved
+                            - resolved
+                            - muted
+                        is_regression:
+                          type: boolean
+                        regressed_at:
+                          type:
+                            - string
+                            - 'null'
+                        resolved_at:
+                          type:
+                            - string
+                            - 'null'
+                        resolved_in_release:
+                          type:
+                            - string
+                            - 'null'
+                        muted_until:
+                          type:
+                            - string
+                            - 'null'
+                        first_seen:
+                          type:
+                            - string
+                            - 'null'
+                        last_seen:
+                          type:
+                            - string
+                            - 'null'
+                        times_seen:
+                          type: integer
+                        users_seen:
+                          type: integer
+                        first_release:
+                          type:
+                            - string
+                            - 'null'
+                        last_release:
+                          type:
+                            - string
+                            - 'null'
+                        assignee:
+                          type:
+                            - object
+                            - 'null'
+                          properties:
+                            id:
+                              type: integer
+                            name:
+                              type: string
+                            email:
+                              type: string
+                          required:
+                            - id
+                            - name
+                            - email
+                      required:
+                        - id
+                        - project_id
+                        - title
+                        - culprit
+                        - level
+                        - platform
+                        - status
+                        - is_regression
+                        - regressed_at
+                        - resolved_at
+                        - resolved_in_release
+                        - muted_until
+                        - first_seen
+                        - last_seen
+                        - times_seen
+                        - users_seen
+                        - first_release
+                        - last_release
+                        - assignee
+                  meta:
+                    type: object
+                    properties:
+                      next_cursor:
+                        type:
+                          - string
+                          - 'null'
+                      per_page:
+                        type: integer
+                    required:
+                      - next_cursor
+                      - per_page
+                required:
+                  - data
+                  - meta
+        429:
+          description: 'Too many requests'
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                    description: 'Error overview.'
+                required:
+                  - message
+          headers:
+            Retry-After:
+              description: 'The number of seconds to wait before you send the request again.'
+              schema:
+                type: integer
+        404:
+          $ref: '#/components/responses/ModelNotFoundException'
+        401:
+          $ref: '#/components/responses/AuthenticationException'
+        403:
+          $ref: '#/components/responses/AuthorizationException'
+  '/issues/{issue}':
+    get:
+      operationId: v1.issues.show
+      description: |-
+        Returns the issue with its latest event: the exception chain, the
+        frames (the most recent call first), the breadcrumbs, the tags, the
+        user, the request, the contexts and the Laravel context. Send `event`
+        to get another event of the issue.
+      summary: 'Get an issue'
+      tags:
+        - Issues
+      parameters:
+        -
+          name: issue
+          in: path
+          required: true
+          description: 'The issue ID'
+          schema:
+            type: integer
+        -
+          name: event
+          in: query
+          description: 'The event id (a UUID) of another event of this issue.'
+          schema:
+            type: string
+      responses:
+        200:
+          description: ''
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      issue:
+                        type: object
+                        properties:
+                          id:
+                            type: integer
+                          project_id:
+                            type: integer
+                          title:
+                            type: string
+                          culprit:
+                            type:
+                              - string
+                              - 'null'
+                          level:
+                            type: string
+                            enum:
+                              - fatal
+                              - error
+                              - warning
+                              - info
+                              - debug
+                          platform:
+                            type:
+                              - string
+                              - 'null'
+                          status:
+                            type: string
+                            enum:
+                              - unresolved
+                              - resolved
+                              - muted
+                          is_regression:
+                            type: boolean
+                          regressed_at:
+                            type:
+                              - string
+                              - 'null'
+                          resolved_at:
+                            type:
+                              - string
+                              - 'null'
+                          resolved_in_release:
+                            type:
+                              - string
+                              - 'null'
+                          muted_until:
+                            type:
+                              - string
+                              - 'null'
+                          first_seen:
+                            type:
+                              - string
+                              - 'null'
+                          last_seen:
+                            type:
+                              - string
+                              - 'null'
+                          times_seen:
+                            type: integer
+                          users_seen:
+                            type: integer
+                          first_release:
+                            type:
+                              - string
+                              - 'null'
+                          last_release:
+                            type:
+                              - string
+                              - 'null'
+                          assignee:
+                            type:
+                              - object
+                              - 'null'
+                            properties:
+                              id:
+                                type: integer
+                              name:
+                                type: string
+                              email:
+                                type: string
+                            required:
+                              - id
+                              - name
+                              - email
+                        required:
+                          - id
+                          - project_id
+                          - title
+                          - culprit
+                          - level
+                          - platform
+                          - status
+                          - is_regression
+                          - regressed_at
+                          - resolved_at
+                          - resolved_in_release
+                          - muted_until
+                          - first_seen
+                          - last_seen
+                          - times_seen
+                          - users_seen
+                          - first_release
+                          - last_release
+                          - assignee
+                      event:
+                        type:
+                          - object
+                          - 'null'
+                        properties:
+                          id:
+                            type: integer
+                          event_id:
+                            type: string
+                          received_at:
+                            type:
+                              - string
+                              - 'null'
+                          occurred_at:
+                            type:
+                              - string
+                              - 'null'
+                          environment:
+                            type:
+                              - string
+                              - 'null'
+                          release:
+                            type:
+                              - string
+                              - 'null'
+                          level:
+                            type: string
+                            enum:
+                              - fatal
+                              - error
+                              - warning
+                              - info
+                              - debug
+                          platform:
+                            type:
+                              - string
+                              - 'null'
+                          user_id:
+                            type:
+                              - string
+                              - 'null'
+                          payload_size:
+                            type: integer
+                          message:
+                            type:
+                              - string
+                              - 'null'
+                          message_template:
+                            type:
+                              - string
+                              - 'null'
+                          transaction: {  }
+                          server_name: {  }
+                          logger: {  }
+                          dist: {  }
+                          fingerprint: {  }
+                          tags:
+                            type: object
+                            additionalProperties: {  }
+                          extra:
+                            type:
+                              - object
+                              - 'null'
+                            additionalProperties: {  }
+                          modules:
+                            type:
+                              - object
+                              - 'null'
+                            additionalProperties: {  }
+                          sdk:
+                            type:
+                              - object
+                              - 'null'
+                            additionalProperties: {  }
+                          source:
+                            type:
+                              - object
+                              - 'null'
+                            additionalProperties: {  }
+                        required:
+                          - id
+                          - event_id
+                          - received_at
+                          - occurred_at
+                          - environment
+                          - release
+                          - level
+                          - platform
+                          - user_id
+                          - payload_size
+                          - message
+                          - message_template
+                          - transaction
+                          - server_name
+                          - logger
+                          - dist
+                          - fingerprint
+                          - tags
+                          - extra
+                          - modules
+                          - sdk
+                          - source
+                      navigation:
+                        type:
+                          - object
+                          - 'null'
+                        properties:
+                          older: {  }
+                          newer: {  }
+                          oldest: {  }
+                          latest: {  }
+                        required:
+                          - older
+                          - newer
+                          - oldest
+                          - latest
+                      exceptions:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            type:
+                              type:
+                                - string
+                                - 'null'
+                            value:
+                              type:
+                                - string
+                                - 'null'
+                            module:
+                              type:
+                                - string
+                                - 'null'
+                            mechanism:
+                              type:
+                                - object
+                                - 'null'
+                              additionalProperties: {  }
+                            frames:
+                              type: array
+                              items:
+                                type: string
+                          required:
+                            - type
+                            - value
+                            - module
+                            - mechanism
+                            - frames
+                      frames:
+                        type: array
+                        items:
+                          type: string
+                      breadcrumbs:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            timestamp:
+                              type:
+                                - string
+                                - 'null'
+                            type:
+                              anyOf:
+                                -
+                                  type: string
+                                -
+                                  type: string
+                                  enum:
+                                    - default
+                            category:
+                              type:
+                                - string
+                                - 'null'
+                            message:
+                              type:
+                                - string
+                                - 'null'
+                            level:
+                              anyOf:
+                                -
+                                  type: string
+                                -
+                                  type: string
+                                  enum:
+                                    - info
+                            data:
+                              type:
+                                - object
+                                - 'null'
+                              additionalProperties: {  }
+                          required:
+                            - timestamp
+                            - type
+                            - category
+                            - message
+                            - level
+                            - data
+                      tags:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            key:
+                              type: string
+                            total:
+                              type: number
+                            values:
+                              type: array
+                              items:
+                                type: object
+                                properties:
+                                  value:
+                                    type: string
+                                  count:
+                                    type: string
+                                  share:
+                                    type: number
+                                required:
+                                  - value
+                                  - count
+                                  - share
+                          required:
+                            - key
+                            - total
+                            - values
+                      user:
+                        type:
+                          - object
+                          - 'null'
+                        additionalProperties: {  }
+                      request:
+                        type:
+                          - object
+                          - 'null'
+                        properties:
+                          method:
+                            type:
+                              - string
+                              - 'null'
+                          url:
+                            type:
+                              - string
+                              - 'null'
+                          query_string:
+                            type:
+                              - string
+                              - 'null'
+                          query:
+                            type: array
+                            items:
+                              type: array
+                              prefixItems:
+                                -
+                                  type: string
+                                -
+                                  type: string
+                              minItems: 2
+                              maxItems: 2
+                          headers:
+                            type: object
+                            additionalProperties: {  }
+                          cookies:
+                            type: object
+                            additionalProperties: {  }
+                          data:
+                            type:
+                              - string
+                              - 'null'
+                          env:
+                            type: object
+                            additionalProperties: {  }
+                        required:
+                          - method
+                          - url
+                          - query_string
+                          - query
+                          - headers
+                          - cookies
+                          - data
+                          - env
+                      contexts:
+                        type: object
+                        additionalProperties: {  }
+                      laravel:
+                        type:
+                          - object
+                          - 'null'
+                        properties:
+                          kind:
+                            type:
+                              - string
+                              - 'null'
+                            enum:
+                              - queue_job
+                              - command
+                              - route
+                              - null
+                          route:
+                            type:
+                              - array
+                              - 'null'
+                            items: {  }
+                          queue_job:
+                            type:
+                              - array
+                              - 'null'
+                            items: {  }
+                          command:
+                            type:
+                              - array
+                              - 'null'
+                            items: {  }
+                          versions:
+                            type: object
+                            properties:
+                              laravel:
+                                type:
+                                  - string
+                                  - 'null'
+                              php:
+                                type:
+                                  - string
+                                  - 'null'
+                              sdk:
+                                type:
+                                  - string
+                                  - 'null'
+                            required:
+                              - laravel
+                              - php
+                              - sdk
+                        required:
+                          - kind
+                          - route
+                          - queue_job
+                          - command
+                          - versions
+                    required:
+                      - issue
+                      - event
+                      - navigation
+                      - exceptions
+                      - frames
+                      - breadcrumbs
+                      - tags
+                      - user
+                      - request
+                      - contexts
+                      - laravel
+                required:
+                  - data
+        429:
+          description: 'Too many requests'
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                    description: 'Error overview.'
+                required:
+                  - message
+          headers:
+            Retry-After:
+              description: 'The number of seconds to wait before you send the request again.'
+              schema:
+                type: integer
+        404:
+          $ref: '#/components/responses/ModelNotFoundException'
+        401:
+          $ref: '#/components/responses/AuthenticationException'
+        403:
+          $ref: '#/components/responses/AuthorizationException'
+    patch:
+      operationId: v1.issues.update
+      description: |-
+        Changes the status or the assignee. Send `status` with `resolved`,
+        `unresolved` or `muted`. With `resolved`, send `in_release` to resolve
+        the issue in a release, or `in_next_release: true` for the latest
+        release of the issue. With `muted`, `muted_until` is optional. Send
+        `assignee_id` (a user id, or null) to change the assignee.
+      summary: 'Update an issue'
+      tags:
+        - Issues
+      parameters:
+        -
+          name: issue
+          in: path
+          required: true
+          description: 'The issue ID'
+          schema:
+            type: integer
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                status:
+                  type: string
+                  enum:
+                    - resolved
+                    - unresolved
+                    - muted
+                in_release:
+                  type:
+                    - string
+                    - 'null'
+                  maxLength: 200.0
+                in_next_release:
+                  type: boolean
+                muted_until:
+                  type:
+                    - string
+                    - 'null'
+                  format: date-time
+                assignee_id:
+                  type:
+                    - integer
+                    - 'null'
+      responses:
+        200:
+          description: ''
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                      project_id:
+                        type: string
+                      title:
+                        type: string
+                      culprit:
+                        type: string
+                      level:
+                        type: string
+                        enum:
+                          - fatal
+                          - error
+                          - warning
+                          - info
+                          - debug
+                      platform:
+                        type: string
+                      status:
+                        type: string
+                        enum:
+                          - unresolved
+                          - resolved
+                          - muted
+                      is_regression:
+                        type: string
+                      regressed_at:
+                        type:
+                          - string
+                          - 'null'
+                      resolved_at:
+                        type:
+                          - string
+                          - 'null'
+                      resolved_in_release:
+                        type: string
+                      muted_until:
+                        type:
+                          - string
+                          - 'null'
+                      first_seen:
+                        type:
+                          - string
+                          - 'null'
+                      last_seen:
+                        type:
+                          - string
+                          - 'null'
+                      times_seen:
+                        type: string
+                      users_seen:
+                        type: string
+                      first_release:
+                        type: string
+                      last_release:
+                        type: string
+                      assignee:
+                        type:
+                          - object
+                          - 'null'
+                        properties:
+                          id:
+                            type: integer
+                          name:
+                            type: string
+                          email:
+                            type: string
+                        required:
+                          - id
+                          - name
+                          - email
+                    required:
+                      - id
+                      - project_id
+                      - title
+                      - culprit
+                      - level
+                      - platform
+                      - status
+                      - is_regression
+                      - regressed_at
+                      - resolved_at
+                      - resolved_in_release
+                      - muted_until
+                      - first_seen
+                      - last_seen
+                      - times_seen
+                      - users_seen
+                      - first_release
+                      - last_release
+                      - assignee
+                required:
+                  - data
+        429:
+          description: 'Too many requests'
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                    description: 'Error overview.'
+                required:
+                  - message
+          headers:
+            Retry-After:
+              description: 'The number of seconds to wait before you send the request again.'
+              schema:
+                type: integer
+        422:
+          $ref: '#/components/responses/ValidationException'
+        404:
+          $ref: '#/components/responses/ModelNotFoundException'
+        401:
+          $ref: '#/components/responses/AuthenticationException'
+        403:
+          $ref: '#/components/responses/AuthorizationException'
+  '/issues/{issue}/events':
+    get:
+      operationId: v1.issues.events.index
+      description: |-
+        Returns the stored events of an issue, newest first, with no payload.
+        Get the full event with the `event` parameter of "Get an issue". The
+        list uses cursor pagination.
+      summary: 'List events'
+      tags:
+        - Issues
+      parameters:
+        -
+          name: issue
+          in: path
+          required: true
+          description: 'The issue ID'
+          schema:
+            type: integer
+        -
+          name: per_page
+          in: query
+          description: 'From 1 to 100.'
+          schema:
+            type: integer
+            default: 25
+        -
+          name: cursor
+          in: query
+          description: 'The `meta.next_cursor` value of the previous page.'
+          schema:
+            type: string
+      responses:
+        200:
+          description: ''
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        event_id:
+                          type: string
+                        issue_id:
+                          type: integer
+                        received_at:
+                          type:
+                            - string
+                            - 'null'
+                        occurred_at:
+                          type:
+                            - string
+                            - 'null'
+                        environment:
+                          type:
+                            - string
+                            - 'null'
+                        release:
+                          type:
+                            - string
+                            - 'null'
+                        level:
+                          type: string
+                          enum:
+                            - fatal
+                            - error
+                            - warning
+                            - info
+                            - debug
+                        platform:
+                          type:
+                            - string
+                            - 'null'
+                        user_id:
+                          type:
+                            - string
+                            - 'null'
+                        payload_size:
+                          type: integer
+                      required:
+                        - event_id
+                        - issue_id
+                        - received_at
+                        - occurred_at
+                        - environment
+                        - release
+                        - level
+                        - platform
+                        - user_id
+                        - payload_size
+                  meta:
+                    type: object
+                    properties:
+                      next_cursor:
+                        type:
+                          - string
+                          - 'null'
+                      per_page:
+                        type: integer
+                    required:
+                      - next_cursor
+                      - per_page
+                required:
+                  - data
+                  - meta
+        429:
+          description: 'Too many requests'
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                    description: 'Error overview.'
+                required:
+                  - message
+          headers:
+            Retry-After:
+              description: 'The number of seconds to wait before you send the request again.'
+              schema:
+                type: integer
+        404:
+          $ref: '#/components/responses/ModelNotFoundException'
+        401:
+          $ref: '#/components/responses/AuthenticationException'
+        403:
+          $ref: '#/components/responses/AuthorizationException'
+  '/issues/{issue}/comments':
+    get:
+      operationId: v1.issues.comments.index
+      description: |-
+        Returns the comments of an issue, oldest first. This list has no
+        pagination.
+      summary: 'List comments'
+      tags:
+        - Issues
+      parameters:
+        -
+          name: issue
+          in: path
+          required: true
+          description: 'The issue ID'
+          schema:
+            type: integer
+      responses:
+        200:
+          description: ''
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: integer
+                        body:
+                          type: string
+                        user:
+                          type:
+                            - object
+                            - 'null'
+                          properties:
+                            id:
+                              type: integer
+                            name:
+                              type: string
+                            email:
+                              type: string
+                          required:
+                            - id
+                            - name
+                            - email
+                        created_at:
+                          type:
+                            - string
+                            - 'null'
+                      required:
+                        - id
+                        - body
+                        - user
+                        - created_at
+                required:
+                  - data
+        429:
+          description: 'Too many requests'
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                    description: 'Error overview.'
+                required:
+                  - message
+          headers:
+            Retry-After:
+              description: 'The number of seconds to wait before you send the request again.'
+              schema:
+                type: integer
+        404:
+          $ref: '#/components/responses/ModelNotFoundException'
+        401:
+          $ref: '#/components/responses/AuthenticationException'
+        403:
+          $ref: '#/components/responses/AuthorizationException'
+    post:
+      operationId: v1.issues.comments.store
+      description: 'Adds a plain text comment of 1 to 10,000 characters as the token user.'
+      summary: 'Comment on an issue'
+      tags:
+        - Issues
+      parameters:
+        -
+          name: issue
+          in: path
+          required: true
+          description: 'The issue ID'
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                body:
+                  type: string
+                  maxLength: 10000.0
+              required:
+                - body
+      responses:
+        201:
+          description: ''
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                      body:
+                        type: string
+                      user:
+                        type:
+                          - object
+                          - 'null'
+                        properties:
+                          id:
+                            type: integer
+                          name:
+                            type: string
+                          email:
+                            type: string
+                        required:
+                          - id
+                          - name
+                          - email
+                      created_at:
+                        type:
+                          - string
+                          - 'null'
+                    required:
+                      - id
+                      - body
+                      - user
+                      - created_at
+                required:
+                  - data
+        429:
+          description: 'Too many requests'
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                    description: 'Error overview.'
+                required:
+                  - message
+          headers:
+            Retry-After:
+              description: 'The number of seconds to wait before you send the request again.'
+              schema:
+                type: integer
+        422:
+          $ref: '#/components/responses/ValidationException'
+        404:
+          $ref: '#/components/responses/ModelNotFoundException'
+        401:
+          $ref: '#/components/responses/AuthenticationException'
+        403:
+          $ref: '#/components/responses/AuthorizationException'
+  '/projects/{project}/events/{eventId}':
+    get:
+      operationId: v1.projects.events.show
+      description: |-
+        Finds an event of the project by its event id (the UUID that the SDK
+        logs) and returns its issue with this event. The shape is the same as
+        "Get an issue".
+      summary: 'Get an event'
+      tags:
+        - Events
+      parameters:
+        -
+          name: project
+          in: path
+          required: true
+          description: 'The project ID'
+          schema:
+            type: integer
+        -
+          name: eventId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        200:
+          description: ''
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      issue:
+                        type: object
+                        properties:
+                          id:
+                            type: integer
+                          project_id:
+                            type: integer
+                          title:
+                            type: string
+                          culprit:
+                            type:
+                              - string
+                              - 'null'
+                          level:
+                            type: string
+                            enum:
+                              - fatal
+                              - error
+                              - warning
+                              - info
+                              - debug
+                          platform:
+                            type:
+                              - string
+                              - 'null'
+                          status:
+                            type: string
+                            enum:
+                              - unresolved
+                              - resolved
+                              - muted
+                          is_regression:
+                            type: boolean
+                          regressed_at:
+                            type:
+                              - string
+                              - 'null'
+                          resolved_at:
+                            type:
+                              - string
+                              - 'null'
+                          resolved_in_release:
+                            type:
+                              - string
+                              - 'null'
+                          muted_until:
+                            type:
+                              - string
+                              - 'null'
+                          first_seen:
+                            type:
+                              - string
+                              - 'null'
+                          last_seen:
+                            type:
+                              - string
+                              - 'null'
+                          times_seen:
+                            type: integer
+                          users_seen:
+                            type: integer
+                          first_release:
+                            type:
+                              - string
+                              - 'null'
+                          last_release:
+                            type:
+                              - string
+                              - 'null'
+                          assignee:
+                            type:
+                              - object
+                              - 'null'
+                            properties:
+                              id:
+                                type: integer
+                              name:
+                                type: string
+                              email:
+                                type: string
+                            required:
+                              - id
+                              - name
+                              - email
+                        required:
+                          - id
+                          - project_id
+                          - title
+                          - culprit
+                          - level
+                          - platform
+                          - status
+                          - is_regression
+                          - regressed_at
+                          - resolved_at
+                          - resolved_in_release
+                          - muted_until
+                          - first_seen
+                          - last_seen
+                          - times_seen
+                          - users_seen
+                          - first_release
+                          - last_release
+                          - assignee
+                      event:
+                        type:
+                          - object
+                          - 'null'
+                        properties:
+                          id:
+                            type: integer
+                          event_id:
+                            type: string
+                          received_at:
+                            type:
+                              - string
+                              - 'null'
+                          occurred_at:
+                            type:
+                              - string
+                              - 'null'
+                          environment:
+                            type:
+                              - string
+                              - 'null'
+                          release:
+                            type:
+                              - string
+                              - 'null'
+                          level:
+                            type: string
+                            enum:
+                              - fatal
+                              - error
+                              - warning
+                              - info
+                              - debug
+                          platform:
+                            type:
+                              - string
+                              - 'null'
+                          user_id:
+                            type:
+                              - string
+                              - 'null'
+                          payload_size:
+                            type: integer
+                          message:
+                            type:
+                              - string
+                              - 'null'
+                          message_template:
+                            type:
+                              - string
+                              - 'null'
+                          transaction: {  }
+                          server_name: {  }
+                          logger: {  }
+                          dist: {  }
+                          fingerprint: {  }
+                          tags:
+                            type: object
+                            additionalProperties: {  }
+                          extra:
+                            type:
+                              - object
+                              - 'null'
+                            additionalProperties: {  }
+                          modules:
+                            type:
+                              - object
+                              - 'null'
+                            additionalProperties: {  }
+                          sdk:
+                            type:
+                              - object
+                              - 'null'
+                            additionalProperties: {  }
+                          source:
+                            type:
+                              - object
+                              - 'null'
+                            additionalProperties: {  }
+                        required:
+                          - id
+                          - event_id
+                          - received_at
+                          - occurred_at
+                          - environment
+                          - release
+                          - level
+                          - platform
+                          - user_id
+                          - payload_size
+                          - message
+                          - message_template
+                          - transaction
+                          - server_name
+                          - logger
+                          - dist
+                          - fingerprint
+                          - tags
+                          - extra
+                          - modules
+                          - sdk
+                          - source
+                      navigation:
+                        type:
+                          - object
+                          - 'null'
+                        properties:
+                          older: {  }
+                          newer: {  }
+                          oldest: {  }
+                          latest: {  }
+                        required:
+                          - older
+                          - newer
+                          - oldest
+                          - latest
+                      exceptions:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            type:
+                              type:
+                                - string
+                                - 'null'
+                            value:
+                              type:
+                                - string
+                                - 'null'
+                            module:
+                              type:
+                                - string
+                                - 'null'
+                            mechanism:
+                              type:
+                                - object
+                                - 'null'
+                              additionalProperties: {  }
+                            frames:
+                              type: array
+                              items:
+                                type: string
+                          required:
+                            - type
+                            - value
+                            - module
+                            - mechanism
+                            - frames
+                      frames:
+                        type: array
+                        items:
+                          type: string
+                      breadcrumbs:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            timestamp:
+                              type:
+                                - string
+                                - 'null'
+                            type:
+                              anyOf:
+                                -
+                                  type: string
+                                -
+                                  type: string
+                                  enum:
+                                    - default
+                            category:
+                              type:
+                                - string
+                                - 'null'
+                            message:
+                              type:
+                                - string
+                                - 'null'
+                            level:
+                              anyOf:
+                                -
+                                  type: string
+                                -
+                                  type: string
+                                  enum:
+                                    - info
+                            data:
+                              type:
+                                - object
+                                - 'null'
+                              additionalProperties: {  }
+                          required:
+                            - timestamp
+                            - type
+                            - category
+                            - message
+                            - level
+                            - data
+                      tags:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            key:
+                              type: string
+                            total:
+                              type: number
+                            values:
+                              type: array
+                              items:
+                                type: object
+                                properties:
+                                  value:
+                                    type: string
+                                  count:
+                                    type: string
+                                  share:
+                                    type: number
+                                required:
+                                  - value
+                                  - count
+                                  - share
+                          required:
+                            - key
+                            - total
+                            - values
+                      user:
+                        type:
+                          - object
+                          - 'null'
+                        additionalProperties: {  }
+                      request:
+                        type:
+                          - object
+                          - 'null'
+                        properties:
+                          method:
+                            type:
+                              - string
+                              - 'null'
+                          url:
+                            type:
+                              - string
+                              - 'null'
+                          query_string:
+                            type:
+                              - string
+                              - 'null'
+                          query:
+                            type: array
+                            items:
+                              type: array
+                              prefixItems:
+                                -
+                                  type: string
+                                -
+                                  type: string
+                              minItems: 2
+                              maxItems: 2
+                          headers:
+                            type: object
+                            additionalProperties: {  }
+                          cookies:
+                            type: object
+                            additionalProperties: {  }
+                          data:
+                            type:
+                              - string
+                              - 'null'
+                          env:
+                            type: object
+                            additionalProperties: {  }
+                        required:
+                          - method
+                          - url
+                          - query_string
+                          - query
+                          - headers
+                          - cookies
+                          - data
+                          - env
+                      contexts:
+                        type: object
+                        additionalProperties: {  }
+                      laravel:
+                        type:
+                          - object
+                          - 'null'
+                        properties:
+                          kind:
+                            type:
+                              - string
+                              - 'null'
+                            enum:
+                              - queue_job
+                              - command
+                              - route
+                              - null
+                          route:
+                            type:
+                              - array
+                              - 'null'
+                            items: {  }
+                          queue_job:
+                            type:
+                              - array
+                              - 'null'
+                            items: {  }
+                          command:
+                            type:
+                              - array
+                              - 'null'
+                            items: {  }
+                          versions:
+                            type: object
+                            properties:
+                              laravel:
+                                type:
+                                  - string
+                                  - 'null'
+                              php:
+                                type:
+                                  - string
+                                  - 'null'
+                              sdk:
+                                type:
+                                  - string
+                                  - 'null'
+                            required:
+                              - laravel
+                              - php
+                              - sdk
+                        required:
+                          - kind
+                          - route
+                          - queue_job
+                          - command
+                          - versions
+                    required:
+                      - issue
+                      - event
+                      - navigation
+                      - exceptions
+                      - frames
+                      - breadcrumbs
+                      - tags
+                      - user
+                      - request
+                      - contexts
+                      - laravel
+                required:
+                  - data
+        429:
+          description: 'Too many requests'
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                    description: 'Error overview.'
+                required:
+                  - message
+          headers:
+            Retry-After:
+              description: 'The number of seconds to wait before you send the request again.'
+              schema:
+                type: integer
+        404:
+          $ref: '#/components/responses/ModelNotFoundException'
+        401:
+          $ref: '#/components/responses/AuthenticationException'
+        403:
+          $ref: '#/components/responses/AuthorizationException'
+  '/projects/{project}/releases':
+    get:
+      operationId: v1.projects.releases.index
+      description: |-
+        Returns the releases of a project, newest first, with the first and the
+        last stored event, the count of stored events and the count of new
+        issues. The list uses cursor pagination.
+      summary: 'List releases'
+      tags:
+        - Releases
+      parameters:
+        -
+          name: project
+          in: path
+          required: true
+          description: 'The project ID'
+          schema:
+            type: integer
+        -
+          name: per_page
+          in: query
+          description: 'From 1 to 100.'
+          schema:
+            type: integer
+            default: 25
+        -
+          name: cursor
+          in: query
+          description: 'The `meta.next_cursor` value of the previous page.'
+          schema:
+            type: string
+      responses:
+        200:
+          description: ''
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: integer
+                        version:
+                          type: string
+                        released_at:
+                          type:
+                            - string
+                            - 'null'
+                        created_at:
+                          type:
+                            - string
+                            - 'null'
+                        first_event:
+                          type:
+                            - string
+                            - 'null'
+                        last_event:
+                          type:
+                            - string
+                            - 'null'
+                        events:
+                          type: integer
+                        new_issues:
+                          type: integer
+                      required:
+                        - id
+                        - version
+                        - released_at
+                        - created_at
+                        - first_event
+                        - last_event
+                        - events
+                        - new_issues
+                  meta:
+                    type: object
+                    properties:
+                      next_cursor:
+                        type:
+                          - string
+                          - 'null'
+                      per_page:
+                        type: integer
+                    required:
+                      - next_cursor
+                      - per_page
+                required:
+                  - data
+                  - meta
+        429:
+          description: 'Too many requests'
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                    description: 'Error overview.'
+                required:
+                  - message
+          headers:
+            Retry-After:
+              description: 'The number of seconds to wait before you send the request again.'
+              schema:
+                type: integer
+        404:
+          $ref: '#/components/responses/ModelNotFoundException'
+        401:
+          $ref: '#/components/responses/AuthenticationException'
+        403:
+          $ref: '#/components/responses/AuthorizationException'
+components:
+  securitySchemes:
+    http:
+      type: http
+      scheme: bearer
+  responses:
+    AuthenticationException:
+      description: Unauthenticated
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              message:
+                type: string
+                description: 'Error overview.'
+            required:
+              - message
+    AuthorizationException:
+      description: 'Authorization error'
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              message:
+                type: string
+                description: 'Error overview.'
+            required:
+              - message
+    ValidationException:
+      description: 'Validation error'
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              message:
+                type: string
+                description: 'Errors overview.'
+              errors:
+                type: object
+                description: 'A detailed description of each field that failed validation.'
+                additionalProperties:
+                  type: array
+                  items:
+                    type: string
+            required:
+              - message
+              - errors
+    ModelNotFoundException:
+      description: 'Not found'
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              message:
+                type: string
+                description: 'Error overview.'
+            required:
+              - message

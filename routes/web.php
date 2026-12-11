@@ -14,6 +14,12 @@ use App\Http\Controllers\Projects\ReleaseController;
 use App\Http\Controllers\SetupController;
 use Illuminate\Support\Facades\Route;
 
+// The record ids in the dashboard URLs are numbers. Postgres refuses a text
+// value for a bigint column, so a route with a bad id answers 404, not 500.
+foreach (['project', 'issue', 'key', 'environment', 'alertRule', 'channel', 'member', 'invitation'] as $parameter) {
+    Route::pattern($parameter, '[0-9]+');
+}
+
 Route::get('/', function () {
     return auth()->check()
         ? redirect()->route('dashboard')

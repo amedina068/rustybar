@@ -45,7 +45,7 @@ defineProps<{
             v-if="releases.length"
             class="overflow-x-auto rounded-xl border bg-card shadow-sm"
         >
-            <table class="w-full min-w-[40rem] text-sm">
+            <table class="w-full text-sm">
                 <thead
                     class="border-b bg-muted/40 text-left text-xs text-muted-foreground"
                 >
@@ -53,7 +53,10 @@ defineProps<{
                         <th scope="col" class="px-4 py-2 font-medium">
                             Version
                         </th>
-                        <th scope="col" class="px-4 py-2 font-medium">
+                        <th
+                            scope="col"
+                            class="hidden px-4 py-2 font-medium sm:table-cell"
+                        >
                             First event
                         </th>
                         <th scope="col" class="px-4 py-2 font-medium">
@@ -61,7 +64,7 @@ defineProps<{
                         </th>
                         <th
                             scope="col"
-                            class="px-4 py-2 text-right font-medium"
+                            class="hidden px-4 py-2 text-right font-medium sm:table-cell"
                         >
                             Events
                         </th>
@@ -94,7 +97,7 @@ defineProps<{
                             >
                         </td>
                         <td
-                            class="px-4 py-2.5 font-mono text-xs text-muted-foreground"
+                            class="hidden px-4 py-2.5 font-mono text-xs text-muted-foreground sm:table-cell"
                             :title="formatDateTime(release.first_event)"
                         >
                             {{
@@ -113,7 +116,9 @@ defineProps<{
                                     : '—'
                             }}
                         </td>
-                        <td class="px-4 py-2.5 text-right font-mono">
+                        <td
+                            class="hidden px-4 py-2.5 text-right font-mono sm:table-cell"
+                        >
                             {{ formatCount(release.events) }}
                         </td>
                         <td class="px-4 py-2.5 text-right font-mono">

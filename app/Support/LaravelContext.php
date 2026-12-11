@@ -46,6 +46,14 @@ final class LaravelContext
 
         $command = null;
 
+        // rollbar-php sends the command line in the server context.
+        $argv = $payload['contexts']['server']['argv'] ?? null;
+        $artisan = is_array($argv) && isset($argv[0], $argv[1]) && is_string($argv[1]) && basename((string) $argv[0]) === 'artisan';
+
+        if ($artisan && $commandCrumb === null && ! isset($tags['command'])) {
+            $tags['command'] = $argv[1];
+        }
+
         if (str_starts_with($op, 'console') || $commandCrumb !== null || isset($tags['command'])) {
             $data = is_array($commandCrumb['data'] ?? null) ? $commandCrumb['data'] : [];
             $name = $tags['command'] ?? null;
@@ -56,7 +64,7 @@ final class LaravelContext
 
             $command = array_filter([
                 'name' => $name ?? $payload['transaction'] ?? null,
-                'input' => $data['input'] ?? null,
+                'input' => $data['input'] ?? ($artisan ? implode(' ', array_map('strval', array_slice($argv, 1))) : null),
                 'exit_code' => $data['exit'] ?? $data['exit_code'] ?? null,
                 'scheduled' => str_contains($op, 'schedule') ? true : null,
             ], fn (mixed $value): bool => $value !== null);

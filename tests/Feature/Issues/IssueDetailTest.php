@@ -66,6 +66,17 @@ class IssueDetailTest extends TestCase
         $this->assertSame('[Filtered]', $detail['request']['data']['password']);
     }
 
+    public function test_a_rollbar_php_artisan_command_shows_the_command(): void
+    {
+        $issue = Issue::factory()->create();
+        Event::factory()->for($issue)->fixture('rollbar-message')->create();
+
+        $laravel = IssueDetail::for($issue)['laravel'];
+
+        $this->assertSame('command', $laravel['kind']);
+        $this->assertSame(['name' => 'export:nightly', 'input' => 'export:nightly'], $laravel['command']);
+    }
+
     public function test_the_chained_exception_is_newest_first(): void
     {
         $issue = Issue::factory()->create();

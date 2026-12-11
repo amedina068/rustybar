@@ -196,9 +196,9 @@ function clearFilters(): void {
         </nav>
 
         <div
-            class="grid gap-2 sm:grid-cols-2 lg:grid-cols-[minmax(14rem,1fr)_repeat(4,minmax(0,10rem))]"
+            class="grid grid-cols-2 gap-2 lg:grid-cols-[minmax(14rem,1fr)_repeat(4,minmax(0,10rem))]"
         >
-            <label class="relative sm:col-span-2 lg:col-span-1">
+            <label class="relative col-span-2 lg:col-span-1">
                 <span class="sr-only">Search the title and the culprit</span>
                 <Search
                     class="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
