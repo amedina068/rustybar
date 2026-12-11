@@ -8,11 +8,16 @@
 #   docker compose exec web php artisan rustybar:setup-url
 #
 # Postgres 17 (the "postgres" profile):
-# 1. Copy .env.example to .env.
-# 2. In .env, remove the "#" from the lines of the "Postgres" block. Set
-#    DB_PASSWORD. The block sets COMPOSE_PROFILES=postgres, so compose also
-#    starts the postgres service.
-# 3. Run: docker compose up -d --build
+# 1. Write a .env file with these lines. Make the password with
+#    openssl rand -hex 24.
+#      COMPOSE_PROFILES=postgres
+#      DB_CONNECTION=pgsql
+#      DB_DATABASE=rustybar
+#      DB_USERNAME=rustybar
+#      DB_PASSWORD=<password>
+# 2. Run: docker compose up -d --build
+# Do not copy .env.example to .env. That file is for development. It sets
+# APP_ENV=local and APP_DEBUG=true.
 #
 # The web container runs NGINX, PHP-FPM, the Rust ingest, the queue worker
 # and the scheduler. It listens on HTTP port APP_PORT (8080 by default) of

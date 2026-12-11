@@ -71,11 +71,16 @@ The default database is SQLite. Use Postgres 17 only if the human asks for it. r
 ```bash
 git clone https://github.com/amedina068/rustybar.git
 cd rustybar
-cp .env.example .env
+cat > .env <<EOF
+COMPOSE_PROFILES=postgres
+DB_CONNECTION=pgsql
+DB_DATABASE=rustybar
+DB_USERNAME=rustybar
+DB_PASSWORD=$(openssl rand -hex 24)
+EOF
 ```
 
-- In `.env`, remove the `#` from the lines of the "Postgres" block. The block sets `COMPOSE_PROFILES=postgres`.
-- In the same block, set `DB_PASSWORD` to a new value from `openssl rand -hex 24`.
+- Do not copy `.env.example` to `.env`. That file is for development. It sets `APP_ENV=local` and `APP_DEBUG=true`.
 - The Compose stack listens on `127.0.0.1:8080` with no HTTPS. For a domain, tell the human to put a reverse proxy with TLS in front of it.
 - Start the stack with `docker compose up -d --build`.
 - Run `docker compose ps` every 10 seconds. Continue when the `web` service shows `healthy`.
@@ -197,6 +202,7 @@ Give the human these items:
 |---|---|
 | `Port 80 is in use` or `Port 443 is in use` | Find the process with `sudo ss -ltnp`. Ask the human before you stop it. |
 | `The container stopped.` | Run `docker logs --tail 50 rustybar`. Report the last error line. |
+| The browser shows `Error 400` and `This address is not set up` | The app does not know the address in the browser. For a domain, set `APP_DOMAIN`. For the IP address of the server, set `APP_URL=http://<ip>:<port>`. To accept one more address, set `TRUSTED_HOSTS`. Then start the container again with the same volume. |
 | The browser cannot open the domain | Run `getent hosts <domain>`. It must return the IP address of the server. If not, the DNS record is missing. |
 | No HTTPS certificate | Make sure that ports 80 and 443 are open in the firewall. Caddy needs both. |
 | The SDK gets `403` | The DSN or the token is not correct, or the key is not active. Copy the values from the first-run page again. |
