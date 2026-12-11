@@ -54,6 +54,21 @@ class SdkSnippetsTest extends TestCase
         $this->assertStringContainsString('sentry_key=abc,', $rendered['test_event']['code']);
     }
 
+    public function test_the_rollbar_laravel_snippet_adds_the_channel_to_the_log_stack(): void
+    {
+        // Without this step, the rollbar channel exists but Laravel does not
+        // write to it, so no item reaches rustybar.
+        $rollbar = array_values(array_filter(
+            SdkSnippets::data()['groups'],
+            fn (array $group): bool => $group['id'] === 'rollbar',
+        ))[0];
+        $snippet = $rollbar['snippets'][0];
+        $code = implode("\n", array_column($snippet['steps'], 'code'));
+
+        $this->assertSame('rollbar-laravel', $snippet['id']);
+        $this->assertStringContainsString('LOG_STACK=single,rollbar', $code);
+    }
+
     public function test_the_readme_shows_the_same_snippets_as_the_data_file(): void
     {
         $readme = (string) file_get_contents(dirname(__DIR__, 2).'/README.md');

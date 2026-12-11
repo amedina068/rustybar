@@ -10,10 +10,17 @@
 # The last log line is the URL to open. Open it and create the owner account.
 #
 # Postgres 17 (the "postgres" profile):
-# 1. Put this file and .env.example in an empty folder.
-# 2. Copy .env.example to .env. In .env, remove the "#" from the lines of the
-#    "Postgres" block, and set DB_PASSWORD.
+# 1. Put this file in an empty folder.
+# 2. In the same folder, write a .env file with these lines. Make the
+#    password with openssl rand -hex 24.
+#      COMPOSE_PROFILES=postgres
+#      DB_CONNECTION=pgsql
+#      DB_DATABASE=rustybar
+#      DB_USERNAME=rustybar
+#      DB_PASSWORD=<password>
 # 3. Run: docker compose -f docker-compose.image.yml up -d
+# Do not copy .env.example to .env. That file is for development. It sets
+# APP_ENV=local and APP_DEBUG=true.
 #
 # RUSTYBAR_VERSION selects the image tag. The default is "latest". Set an
 # exact version, for example RUSTYBAR_VERSION=0.1.0, so that an update

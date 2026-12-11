@@ -89,7 +89,7 @@ class FirstEventPageTest extends TestCase
                 ->where('connection.rollbar.item_url', 'http://localhost:8080/api/1/item/')
                 ->has('snippets.groups', 2)
                 ->where('snippets.groups.0.snippets.0.steps.1.code', "SENTRY_LARAVEL_DSN={$dsn}")
-                ->where('snippets.groups.1.snippets.0.steps.1.code', "ROLLBAR_TOKEN={$rollbar->public_key}")
+                ->where('snippets.groups.1.snippets.0.steps.1.code', "ROLLBAR_TOKEN={$rollbar->public_key}\nLOG_STACK=single,rollbar")
                 ->where('snippets.groups.1.snippets.0.steps.2.code', fn (string $code) => str_contains($code, "'endpoint' => 'http://localhost:8080/api/1/',"))
                 ->where('snippets.groups.1.snippets.3.steps.1.code', fn (string $code) => str_contains($code, "endpoint: 'http://localhost:8080/api/1/item/',"))
                 ->where('snippets.groups.1.snippets.4.steps.1.code', fn (string $code) => str_contains($code, "endpoint='http://localhost:8080/api/1/',"))

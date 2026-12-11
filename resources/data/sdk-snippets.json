@@ -183,9 +183,9 @@
                             "code": "composer require rollbar/rollbar-laravel"
                         },
                         {
-                            "title": "Add the token to .env.",
+                            "title": "Add the token to .env. Add the rollbar channel to the log stack.",
                             "language": "dotenv",
-                            "code": "ROLLBAR_TOKEN={{ROLLBAR_TOKEN}}"
+                            "code": "ROLLBAR_TOKEN={{ROLLBAR_TOKEN}}\nLOG_STACK=single,rollbar"
                         },
                         {
                             "title": "Add the endpoint to the rollbar channel in config/logging.php.",

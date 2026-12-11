@@ -322,6 +322,8 @@ The scrubber runs after the normalization and before the worker writes the event
 
 The scrubber applies rule 3 to the keys in these places, at all depths: `request.headers`, `request.data`, `request.env`, the parameters of `request.query_string`, the query parameters of `request.url`, `extra`, `contexts`, frame `vars`, breadcrumb `data`, `user.data`, and `mechanism.data`. In `request.query_string` and in `request.url`, the value becomes `key=[Filtered]` with no percent-encoding. The path of `request.url` stays.
 
+Breadcrumbs also carry URLs. The fetch and xhr breadcrumbs of the browser SDKs and the http breadcrumbs of the server SDKs keep the query string in `data.url`. The scrubber applies the rules of `request.url` to `breadcrumbs[].data.url`. It applies the rules of `request.query_string` to `breadcrumbs[].data["http.query"]`. For example, `https://api.example.com/me?access_token=abc&page=2` becomes `https://api.example.com/me?access_token=[Filtered]&page=2`.
+
 When `request.data` is a string, the scrubber reads it first:
 
 - A JSON object or array: the scrubber applies rules 3 and 4 to the parsed value. Then it writes the value back as a string.
